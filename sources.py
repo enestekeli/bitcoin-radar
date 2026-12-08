@@ -79,8 +79,9 @@ def market(mode,live=None):
     unique={}
     for n in news:unique.setdefault(n['title'].casefold().strip(),n)
     from market_risk import enrich_risk
+    from scenarios import scenario_geometry
     news=list(unique.values()); risk=enrich_risk(risk_report(chosen,frames,book,news,missing),chosen,flow,futures_context)
-    return dict(as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context)
+    return dict(as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
 
 def meme_scan():
     profiles=get(DEX+'token-profiles/latest/v1')

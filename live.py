@@ -4,13 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
 from volume_profile import profile
+from walls import WallTracker
 
 URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade'
 
 class LiveMarket:
     def __init__(self, snapshot, connector=None):
         self.snapshot=snapshot; self.connector=connector
-        self.book=OrderBook(); self.flow=TradeFlow()
+        self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker()
         self.lock=threading.Lock(); self.stop_event=threading.Event()
         self.thread=None; self.status='not_started'; self.error=None
         self.cached_book=None; self.cached_flow=None; self.published_at=None
@@ -35,7 +36,9 @@ class LiveMarket:
             book.update(bids=[[float(p),float(self.book.bids[p])] for p in sorted(self.book.bids,reverse=True)[:20]],
                         asks=[[float(p),float(self.book.asks[p])] for p in sorted(self.book.asks)[:20]],
                         type='WebSocket synchronized spot book',received_ms=int(time.time()*1000))
-        except ResyncRequired:book=None
+            book['liquidity_walls']=self.walls.update(self.book.bids,self.book.asks,book['band_covered'])
+        except ResyncRequired:
+            self.walls.reset();book=None
         flow=self.flow.metrics()
         if flow:
             try:flow['profile']=profile([e for e in self.flow.events if e[0]<=self.flow.clock()])
@@ -56,7 +59,7 @@ class LiveMarket:
                         book=book,flow=flow,error=self.error)
 
     def session(self,connect):
-        self.book.reset(); self.flow.reset(); self.invalidate('connecting')
+        self.book.reset(); self.flow.reset(); self.walls.reset(); self.invalidate('connecting')
         ws=connect(URL,timeout=5)
         try:
             self.invalidate('warming_up')
