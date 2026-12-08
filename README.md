@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.9
+# Bitcoin Radar v0.10
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -44,3 +44,5 @@ Additional venues: Binance, OKX and Bybit BTC/USDT spot REST quote comparison wi
 Session CVD: cumulative signed executed quote/base volume from sequential Binance spot aggregate trades, resets on gap/reconnect. USD-M forceOrder sampled notifications plus mark-price heartbeat, independent reconnect, 60/300-second observed amounts. Binance sends at most the latest liquidation notification per symbol per 1000ms; cumulative fills can overlap, not full market liquidation totals. Run python diagnostics.py locally to probe actual public endpoints and WebSocket events; failures exit nonzero. Network checks are explicitly separate from deterministic unit tests.
 
 CI now checks Python compilation, inline browser JavaScript syntax and duplicate HTML IDs. Manual GitHub Actions workflow `Live provider diagnostics` probes public network endpoints separately; geographic restrictions and runner connectivity may differ from the local computer. Run `python diagnostics.py` on the intended host as well. No live connectivity pass is implied by offline unit tests.
+
+Observed flow disagreement compares first/last executed trade price with net signed quote volume in the same complete 15/60/300-second window, minimum 20 trades, 5 bps price change and 20% net imbalance thresholds. Futures context compares aligned 15m OI quantity and implied valuation (OI notional/quantity), with separately timestamped current funding. Neither is a validated reversal or long/short positioning signal.

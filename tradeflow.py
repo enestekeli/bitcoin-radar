@@ -2,6 +2,7 @@
 from collections import deque
 from decimal import Decimal, InvalidOperation
 from time import time
+from flow_context import divergence
 
 class FlowGap(ValueError):
     pass
@@ -52,5 +53,5 @@ class TradeFlow:
             sell=sum((e[2] for e in rows if e[3]),Decimal(0))
             complete=now-self.started>=seconds
             windows[str(seconds)]=dict(buy_quote=float(buy),sell_quote=float(sell),delta_quote=float(buy-sell),
-                taker_buy_share=float(buy/(buy+sell)) if buy+sell else None,count=len(rows),complete=complete)
+                taker_buy_share=float(buy/(buy+sell)) if buy+sell else None,count=len(rows),complete=complete,divergence=divergence(rows,complete))
         return dict(windows=windows,age_seconds=now-self.last_ts,cumulative=dict(quote=float(self.cvd_quote),base=float(self.cvd_base),started_epoch=self.started,count=self.session_count,scope='continuous session; resets after gap or reconnect'),scope='Binance BTCUSDT spot aggregate trades; rolling quote delta')
