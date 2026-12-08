@@ -9,11 +9,16 @@ from economic import EconomicCalendar
 from memes import MemeRadar
 from research import run_research,compare_periods
 from paper import PaperLedger
+from analysis_history import AnalysisHistory
+from llm_explain import explain
+import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 ROOT=Path(__file__).parent
 NEWS=None
 MEMES=None
 PAPER=None
+HISTORY=None
+EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -28,6 +33,12 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/meme-status':
                 result=MEMES.report() if MEMES else {'status':'not_started','candidates':[],'failures':[]}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/analysis-history':
+                result=HISTORY.recent() if HISTORY else []
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/analysis-detail':
+                q=parse_qs(url.query);result=HISTORY.detail(int(q.get('id',['0'])[0])) if HISTORY else None
+                code=200 if result else 404;data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8'
             elif url.path=='/api/paper':
                 result=PAPER.report(LIVE.report()) if PAPER else {'error':'not started'}
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200 if PAPER else 503
@@ -46,6 +57,9 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.dumps(LIVE.report(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):
                 result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL) if url.path=='/api/market' else MEMES.scan() if MEMES else {'error':'radar not started'}
+                if url.path=='/api/market' and 'analysis' in result and HISTORY:
+                    try:result['analysis_id']=HISTORY.record(result)
+                    except Exception:result['analysis_id']=None;result['history_error']='archive unavailable'
                 code=503 if 'error' in result else 200; data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode(); content='application/json; charset=utf-8'
             else:code=404; data=b'Not found'; content='text/plain'
         except Exception as e:
@@ -54,11 +68,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         code=400;result={'error':'invalid request'}
         try:
-            if self.path!='/api/paper' or self.headers.get('Origin') not in ('http://127.0.0.1:8766','http://localhost:8766') or self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('local JSON request required')
+            if self.path not in ('/api/paper','/api/explain') or self.headers.get('Origin') not in ('http://127.0.0.1:8766','http://localhost:8766') or self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('local JSON request required')
             size=int(self.headers.get('Content-Length','0'))
-            if not 1<=size<=4096 or PAPER is None:raise ValueError('invalid request size or state')
+            if not 1<=size<=4096:raise ValueError('invalid request size')
             req=json.loads(self.rfile.read(size))
-            result=PAPER.place(req['side'],req.get('amount',0),req['id'],LIVE.report());code=200
+            if self.path=='/api/explain':
+                report=HISTORY.detail(int(req['id'])) if HISTORY else None
+                if not report:raise ValueError('archived analysis required')
+                if not EXPLAIN_LOCK.acquire(blocking=False):raise ValueError('model busy')
+                try:result=explain(report);code=200
+                finally:EXPLAIN_LOCK.release()
+            else:
+                if PAPER is None:raise ValueError('paper ledger not started')
+                result=PAPER.place(req['side'],req.get('amount',0),req['id'],LIVE.report());code=200
         except (ValueError,KeyError,TypeError,IndexError) as e:result={'error':str(e)}
         except Exception:code=503;result={'error':'paper ledger unavailable'}
         data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode()
@@ -67,6 +89,7 @@ if __name__=='__main__':
     NEWS=NewsCollector(get,ROOT/'news.sqlite3');NEWS.start()
     MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
+    HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     LIVE.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
