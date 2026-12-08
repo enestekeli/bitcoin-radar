@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.5
+# Bitcoin Radar v0.6
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -24,3 +24,5 @@ Market structure: delayed confirmed pivots, close-based BOS/CHoCH, wick-only swe
 Visible liquidity walls: sampled synchronized book, complete 10 USDT buckets within +/-20 bps, threshold max(100k USDT, 4x median of other nonempty same-side buckets). Rapid reductions are transient observations, not verified cancellations or spoofing. Scenario geometry compares nearest support and resistance with ATR buffer and explicit hypothetical round-trip cost; not a signal or recommendation. No live execution.
 
 News v0.5: six public RSS feeds (Fed, BLS CPI/PPI/employment, SEC, Cointelegraph), 60-second server polling while app runs, 90-day SQLite retention, first-seen timestamp, exact-title grouping, source health and horizon filters. Excerpts are feed text, not AI summaries. No event time invented. BLS iCalendar releases show timezone-aware local times and a heuristic near-release risk flag. Official feed URLs are documented but network access, calendar compatibility and coverage must be validated; no ETF flow provider or FOMC calendar yet. BLS https://www.bls.gov/feed/ and https://www.bls.gov/help/hlpiCAL.htm ; SEC https://www.sec.gov/newsroom/press-releases
+
+Memecoin research v0.6: GeckoTerminal new-pool first page across Solana, Base, Ethereum and BNB, exact chain/address grouping, separate activity priority and observed security risk, GoPlus EVM/Solana checks with unknown fields and coverage, bounded 12-token security budget, 120-second scan cache and 30-day SQLite pool observations. Pool age is not token age. No verified memecoin classification, organic growth, centralized listing prediction, lock expiry or sale simulation. Risk score is not a probability or proof of safety. Network/provider access remains unverified. Docs: https://api.geckoterminal.com/docs/index.html ; https://docs.gopluslabs.io/reference/response-details ; https://docs.gopluslabs.io/reference/response-detail-1

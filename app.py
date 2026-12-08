@@ -6,9 +6,11 @@ from sources import market,meme_scan,get,BINANCE
 from live import LiveMarket
 from news import NewsCollector
 from economic import EconomicCalendar
+from memes import MemeRadar
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 ROOT=Path(__file__).parent
 NEWS=None
+MEMES=None
 CAL=EconomicCalendar(get)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -22,7 +24,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/live':
                 data=json.dumps(LIVE.report(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):
-                result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL) if url.path=='/api/market' else meme_scan()
+                result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL) if url.path=='/api/market' else MEMES.scan() if MEMES else {'error':'radar not started'}
                 code=503 if 'error' in result else 200; data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode(); content='application/json; charset=utf-8'
             else:code=404; data=b'Not found'; content='text/plain'
         except Exception as e:
@@ -30,6 +32,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type',content); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
 if __name__=='__main__':
     NEWS=NewsCollector(get,ROOT/'news.sqlite3');NEWS.start()
+    MEMES=MemeRadar(get,ROOT/'memes.sqlite3')
     LIVE.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
