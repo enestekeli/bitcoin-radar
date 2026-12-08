@@ -50,3 +50,23 @@ class StrategyTests(unittest.TestCase):
         x=walk_forward(rows(600),'5m',[Config(strategy=k) for k in ('trend','mean_reversion','breakout','adaptive')],100,50)
         self.assertTrue(x['folds'])
         self.assertTrue(all(f['train_end']<f['test_start'] for f in x['folds']))
+
+    def test_abstain_and_fixed_benchmark(self):
+        from research import compare_strategies
+        from test_research import get,NOW
+        x=compare_strategies(get,'1h',14,.005,NOW)
+        self.assertEqual(len(x['results']),4)
+        wf=x['walk_forward']
+        self.assertTrue(wf['folds'])
+        self.assertEqual(wf['abstained_folds'],len(wf['folds']))
+        self.assertEqual(wf['metrics']['trade_count'],0)
+        self.assertEqual(wf['metrics']['final_equity'],10000)
+        self.assertEqual(len(wf['fixed_benchmarks']),4)
+        self.assertTrue(all(b['metrics']['trade_count']==0 for b in wf['fixed_benchmarks']))
+    def test_no_complete_folds(self):
+        from research import compare_strategies
+        from test_research import get,NOW
+        x=compare_strategies(get,'4h',7,.005,NOW)
+        self.assertFalse(x['walk_forward']['folds'])
+        self.assertIsNone(x['walk_forward']['metrics'])
+        self.assertTrue(all(b['metrics'] is None for b in x['walk_forward']['fixed_benchmarks']))

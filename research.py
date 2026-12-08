@@ -62,8 +62,22 @@ def compare_strategies(get,interval='15m',days=30,risk_fraction=.005,now_ms=None
             if sampled[-1]!=points[-1]:sampled.append(points[-1])
             results.append(dict(strategy=c.strategy,metrics=r['metrics'],equity=sampled,strategy_counts=r['strategy_counts'],regime_counts=r['regime_counts']))
         n=len(rows)-200
-        wf=walk_forward(rows,interval,grid,max(50,n//2),max(20,n//6))
+        wf=walk_forward(rows,interval,grid,max(50,n//2),max(20,n//6),abstain_on_insufficient=True)
+        # Same held-out span for every fixed-policy benchmark, with identical forced-flat boundaries.
+        benchmarks=[]
+        from dataclasses import replace
+        from backtest import evaluate_metrics
+        positions={r['t']:i for i,r in enumerate(rows)}
+        for c in grid:
+            capital=c.initial_cash;curve=[];trades=[]
+            for fold in wf['folds']:
+                begin=positions[fold['test_start']];finish=positions[fold['test_end']+1-step]+1
+                fixed=replay(rows,interval,replace(c,initial_cash=capital),start=begin,end=finish)
+                capital=fixed['metrics']['final_equity'];curve.extend(fixed['equity']);trades.extend(fixed['trades'])
+            benchmarks.append(dict(strategy=c.strategy,metrics=evaluate_metrics(curve,trades,c.initial_cash) if curve else None))
+        wf['fixed_benchmarks']=benchmarks
+        wf['abstained_folds']=sum(f['abstained'] for f in wf['folds'])
         wf.pop('equity')
         return dict(interval=interval,start_ms=start,end_ms=end-1,risk_fraction=risk_fraction,results=results,walk_forward=wf,
-                    scope='Identical historical windows/cost assumptions; full-window results are in-sample comparisons. Walk-forward selects only on earlier data; insufficient-training fallback is labelled. No profitability or calibration claim.')
+                    scope='Identical historical windows/cost assumptions; full-window results are in-sample comparisons. Walk-forward selects only on earlier data; fewer than three training trades for every candidate means a flat fold. Fixed-policy benchmarks use the same held-out dates and forced-flat boundaries. No profitability or calibration claim.')
     finally:LOCK.release()

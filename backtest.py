@@ -103,7 +103,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
     return dict(interval=interval,config=asdict(config),metrics=metrics,trades=trades,equity=equity,
                 start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],regime_counts=regime_counts,strategy_counts=strategy_counts,scope='Closed candle policy, long/flat spot only; no historical news/order book/funding replay. Modeled stop loss is not a bound on gap losses.')
 
-def walk_forward(rows,interval,configs,train_bars,test_bars,start=200):
+def walk_forward(rows,interval,configs,train_bars,test_bars,start=200,abstain_on_insufficient=False):
     if not configs or len(configs)>8 or train_bars<50 or test_bars<20:raise ValueError('invalid fold sizes')
     for c in configs:c.validate()
     if start<max(200,max(c.slow for c in configs)):raise ValueError('insufficient warmup')
@@ -119,8 +119,13 @@ def walk_forward(rows,interval,configs,train_bars,test_bars,start=200):
             ranked.append((objective if m['trade_count']>=3 else float('-inf'),-i,c,m))
         best=max(ranked,key=lambda x:(x[0],x[1]))
         chosen=replace(best[2],initial_cash=capital)
-        test=replay(rows,interval,chosen,start=cursor,end=cursor+test_bars)
-        folds.append(dict(train_start=rows[cursor-train_bars]['t'],train_end=rows[cursor-1]['end'],test_start=test['start_ms'],test_end=test['end_ms'],config=asdict(best[2]),train_metrics=best[3],test_metrics=test['metrics'],fallback=best[0]==float('-inf')))
+        fallback=best[0]==float('-inf')
+        abstained=bool(abstain_on_insufficient and fallback)
+        if abstained:
+            curve=[dict(t=r['end'],equity=capital) for r in rows[cursor:cursor+test_bars]]
+            test=dict(start_ms=rows[cursor]['t'],end_ms=rows[cursor+test_bars-1]['end'],metrics=evaluate_metrics(curve,[],capital),equity=curve,trades=[])
+        else:test=replay(rows,interval,chosen,start=cursor,end=cursor+test_bars)
+        folds.append(dict(train_start=rows[cursor-train_bars]['t'],train_end=rows[cursor-1]['end'],test_start=test['start_ms'],test_end=test['end_ms'],config=asdict(best[2]),train_metrics=best[3],test_metrics=test['metrics'],fallback=fallback,abstained=abstained,selected_strategy=None if abstained else chosen.strategy))
         capital=test['metrics']['final_equity'];combined.extend(test['equity']);all_trades.extend(test['trades']);cursor+=test_bars
     return dict(folds=folds,metrics=evaluate_metrics(combined,all_trades,configs[0].initial_cash) if folds else None,
                 equity=combined,unseen_bars=len(rows)-cursor if folds else len(rows)-start,

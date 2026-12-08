@@ -26,9 +26,12 @@ def run():
             browser=p.chromium.launch(headless=True)
             page=browser.new_page(viewport={'width':1440,'height':1000})
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            def strategies():
+                m=dict(return_pct=0,max_drawdown_pct=0,trade_count=0,win_rate_pct=None,profit_factor=None,fees=0)
+                return dict(results=[dict(strategy=k,metrics=m,equity=[dict(t=NOW-STEP,equity=10000),dict(t=NOW,equity=10000)],strategy_counts={'flat':2}) for k in ('trend','mean_reversion','breakout','adaptive')],walk_forward=dict(folds=[],metrics=None,fixed_benchmarks=[],abstained_folds=0),scope='Synthetic fixture')
             def route(r):
                 path=r.request.url.split('/api/',1)[1].split('?',1)[0]
-                fixtures={'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
+                fixtures={'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
                     'news':lambda:dict(as_of=NOW/1000,missing=[],short=[],breaking=[],long=[]),
                     'meme-status':lambda:dict(status='warming_up',candidates=[],failures=[],coverage='Fixture'),
                     'analysis-history':lambda:[],'evaluation':lambda:dict(groups=[]),
@@ -51,6 +54,9 @@ def run():
             page.locator('#alertClear').click()
             assert 'Kapalı' in page.locator('#alertStatus').inner_text()
             assert page.locator('#healthGrid .health-item').count()>=8
+            page.locator('#strategyCompare').click()
+            page.wait_for_function("document.querySelector('#strategyResults').textContent.includes('mean_reversion')")
+            assert page.locator('#strategyResults table').count()==3
             page.set_viewport_size({'width':390,'height':844})
             assert page.locator('#chart').is_visible()
             assert not errors,errors
