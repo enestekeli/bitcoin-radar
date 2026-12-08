@@ -3,7 +3,7 @@ from datetime import datetime,timezone
 from math import isfinite
 from engine import INTERVALS
 
-VERSION='0.8.0'
+VERSION='0.16.0'
 def finite(x):return isinstance(x,(int,float)) and not isinstance(x,bool) and isfinite(x)
 def direction(x,threshold):
     return 'bullish' if x>threshold else 'bearish' if x<-threshold else 'neutral'
@@ -49,6 +49,11 @@ def synthesize(m,now_ms=None):
     if not cal_ok:missing.add('economic calendar unavailable')
     imminent=[x for x in cal.get('imminent',[]) if -900<=x['epoch']-now_ms/1000<=1800] if cal_ok else [x for x in cal.get('imminent',[]) if x.get('source')=='Federal Reserve' and -900<=x['epoch']-now_ms/1000<=1800]
     add('N2','BLS/FOMC calendar','neutral' if cal_ok else 'unknown','Yaklaşan ekonomik veri açıklamaları',imminent=imminent)
+    macro=m.get('macro_context')
+    if macro is not None:
+        valid=macro.get('status') in ('ok','partial') and 0<=now_ms/1000-macro.get('checked',0)<=1800
+        g=macro.get('global') or {};global_ok=valid and g.get('status')=='observed' and 0<=now_ms/1000-g.get('as_of',0)<=900
+        add('M1','daily macro context','neutral' if valid else 'unknown','Günlük eşleşen getiriler; kısa vadeli yön çıkarılmaz.',correlations=[dict(label=r['label'],windows=r['windows'],last_date=r['last_date']) for r in macro.get('correlations',[]) if valid and r.get('status')=='observed'],btc_dominance_pct=g.get('btc_dominance_pct') if global_ok else None,scope=macro.get('scope'))
     for e in evidence:
         if e['id'] in ('T2','T3','L1','L2') and technical in ('bullish','bearish') and e['direction'] in ('bullish','bearish') and e['direction']!=technical:
             conflicts.append(dict(a='T1',b=e['id'],reason='Teknik eğilim ile '+e['source']+' ters yönde'))

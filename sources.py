@@ -39,7 +39,7 @@ def rss(name,url):
         out.append(dict(source=name,title=title,link=link,published=dt.isoformat(),age_hours=age,priority=priority,category=tag,possible_impact=impact,horizon='short' if age<=24 else 'long_context',event_time=None,verification='headline_only'))
     return out
 
-def market(mode,live=None,collector=None,calendar=None):
+def market(mode,live=None,collector=None,calendar=None,macro=None):
     if mode not in MODES:raise ValueError('invalid mode')
     frames=[]; news=[]; missing=[]; book=None; futures_context=None; source_status={}
     from derivatives import fetch as fetch_futures
@@ -105,6 +105,7 @@ def market(mode,live=None,collector=None,calendar=None):
     result['venues']=venue_context;result['oi_history']=oi_context
     from flow_context import futures_context as combined_futures
     result['futures_regime']=combined_futures(oi_context,futures_context,int(time.time()*1000))
+    if macro is not None:result['macro_context']=macro.peek()
     result['analysis']=synthesize(result)
     return result
 

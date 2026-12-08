@@ -17,6 +17,7 @@ from etf import ETFCollector
 from news_reaction import ReactionResearch
 from launch_research import LaunchResearch
 from macro_surprise import report as macro_report
+from macro_context import MacroContext
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -32,6 +33,7 @@ CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
 REACTION=ReactionResearch(get)
 LAUNCH=LaunchResearch(get)
+MACRO=MacroContext(get,ROOT)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlsplit(self.path)
@@ -75,6 +77,9 @@ class Handler(BaseHTTPRequestHandler):
                 q=parse_qs(url.query)
                 result=run_research(get,q.get('interval',['15m'])[0],int(q.get('days',['14'])[0]))
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/macro-context':
+                result=MACRO.report()
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/macro-surprise':
                 result=macro_report(ROOT/'macro_surprises.json',time.time())
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -90,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/live':
                 data=json.dumps(dict(LIVE.report(),liquidations=LIQ.report()),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):
-                result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL) if url.path=='/api/market' else MEMES.scan() if MEMES else {'error':'radar not started'}
+                result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL,MACRO) if url.path=='/api/market' else MEMES.scan() if MEMES else {'error':'radar not started'}
                 if url.path=='/api/market' and 'analysis' in result and HISTORY:
                     try:result['analysis_id']=HISTORY.record(result)
                     except Exception:result['analysis_id']=None;result['history_error']='archive unavailable'
@@ -126,7 +131,7 @@ if __name__=='__main__':
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     LIVE.start();LIQ.start()
     def auto_market():
-        result=market('auto',LIVE,NEWS,CAL)
+        result=market('auto',LIVE,NEWS,CAL,MACRO)
         if 'analysis' in result:
             try:HISTORY.record(result)
             except Exception:pass

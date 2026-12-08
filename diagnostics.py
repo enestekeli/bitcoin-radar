@@ -13,6 +13,8 @@ from etf import URL as ETF_URL,parse as parse_etf
 from news import FEEDS,parse_feed
 from launch_research import profile_ids,BASE as DEX_BASE
 from memes import GECKO,pool_candidates
+from macro_context import GLOBAL,global_snapshot,FRED,parse_series
+from datetime import datetime,timezone,timedelta
 def probe():
     from websocket import create_connection
     from liquidations import URL as LIQ
@@ -38,6 +40,10 @@ def probe():
         jobs['News: '+name]=lambda name=name,url=url,tier=tier:parse_feed(get(url,raw=True),name,tier,time.time())
     jobs['DEX Screener profiles']=lambda:profile_ids(get(DEX_BASE+'token-profiles/latest/v1'))
     jobs['GeckoTerminal new pools']=lambda:pool_candidates(get(GECKO+'solana/new_pools',{'include':'base_token','page':1}),'solana',time.time())
+    jobs['CoinGecko global']=lambda:global_snapshot(get(GLOBAL),time.time())
+    today=datetime.now(timezone.utc).date()
+    jobs['FRED Nasdaq']=lambda:parse_series(get(FRED,{'id':'NASDAQCOM','cosd':(today-timedelta(days=120)).isoformat()},raw=True),'NASDAQCOM',today)
+    jobs['FRED broad dollar']=lambda:parse_series(get(FRED,{'id':'DTWEXBGS','cosd':(today-timedelta(days=120)).isoformat()},raw=True),'DTWEXBGS',today)
     out={}
     def check(fn):
         start=time.monotonic()
