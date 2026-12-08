@@ -7,6 +7,7 @@ from live import LiveMarket
 from news import NewsCollector
 from economic import EconomicCalendar
 from memes import MemeRadar
+from research import run_research
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 ROOT=Path(__file__).parent
 NEWS=None
@@ -24,6 +25,10 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/meme-status':
                 result=MEMES.report() if MEMES else {'status':'not_started','candidates':[],'failures':[]}
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/backtest':
+                q=parse_qs(url.query)
+                result=run_research(get,q.get('interval',['15m'])[0],int(q.get('days',['14'])[0]))
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/news':
                 result=NEWS.report() if NEWS else {'error':'not started'}

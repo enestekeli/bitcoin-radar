@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.6
+# Bitcoin Radar v0.7
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -28,3 +28,5 @@ News v0.5: six public RSS feeds (Fed, BLS CPI/PPI/employment, SEC, Cointelegraph
 Memecoin research v0.6: GeckoTerminal new-pool first page across Solana, Base, Ethereum and BNB, exact chain/address grouping, separate activity priority and observed security risk, GoPlus EVM/Solana checks with unknown fields and coverage, bounded 12-token security budget, 120-second scan cache and 30-day SQLite pool observations. Pool age is not token age. No verified memecoin classification, organic growth, centralized listing prediction, lock expiry or sale simulation. Risk score is not a probability or proof of safety. Network/provider access remains unverified. Docs: https://api.geckoterminal.com/docs/index.html ; https://docs.gopluslabs.io/reference/response-details ; https://docs.gopluslabs.io/reference/response-detail-1
 
 The running application scans new pools every five minutes, publishes cached status and displays up to 200 historical pool observations through a read-only endpoint. Automatic collection stops when the app stops; scan requests are serialized and cached. The optional UI filter hides candidates without a complete zero-flag security check, which is NOT proof of safety. The filter does not validate memecoin classification or LP locks.
+
+Backtest v0.7: paginated closed BTCUSDT historical candles, strict coverage, EMA long/flat reference strategy, next-open entries, ATR stop/target, stop-first ambiguous OHLC handling, gap assumptions, fee/slippage per side, mark-to-liquidation equity, drawdown, win rate, profit factor, daily Sharpe/Sortino (minimum ten daily returns), and buy-and-hold benchmark. Walk-forward selects from three fixed EMA configs on earlier training data, then tests non-overlapping later windows with chained capital. UI supports 7–30 days and 5m–4h. Reference only; does not validate full news, depth, derivatives, adaptive timeframe or risk engine. No live order execution or live paper ledger. Live historical endpoint unverified.
