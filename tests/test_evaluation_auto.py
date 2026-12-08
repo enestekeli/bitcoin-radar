@@ -20,12 +20,12 @@ class EvaluationTests(unittest.TestCase):
 class AutoTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.now=1800000000.;self.bid=100.;self.ask=101.
+        self.now=1800000000.;self.bid=100.;self.ask=100.01
         self.auto=AutoPaper(Path(self.tmp.name)/'a.db',lambda:{},self.live,clock=lambda:self.now)
     def live(self):
         return dict(status='live',book=dict(type='WebSocket synchronized spot book',received_ms=int(self.now*1000),age_seconds=.1,bids=[[self.bid,100]],asks=[[self.ask,100]],last_update_id=1))
     def market(self):
-        return dict(selected=dict(interval='15m',last_close_ms=int(self.now*1000)-1),analysis=dict(as_of_ms=int(self.now*1000),assessment='reviewable',technical_bias='bullish',risk=dict(level='low'),blockers=[],missing=[]))
+        return dict(selected=dict(interval='15m',last_close_ms=int(self.now*1000)-1,price=100,atr=.5,strategy_signals={'adaptive':dict(entry=True,strategy='trend',regime='trending')}),analysis=dict(as_of_ms=int(self.now*1000),assessment='reviewable',technical_bias='bullish',risk=dict(level='low'),blockers=[],missing=[]))
     def test_disabled(self):
         self.auto.start();self.assertIsNone(self.auto.thread)
     def test_virtual_entry_no_pyramid(self):

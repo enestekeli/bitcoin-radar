@@ -1,52 +1,114 @@
-"""Opt-in local-only spot simulation using a separate ledger and explicit gates."""
-import threading,time
-from paper import PaperLedger
+"""Opt-in, isolated virtual spot strategy research. No exchange order API."""
+import threading,time,hashlib
+from math import isfinite
+from engine import INTERVALS
+from paper import PaperLedger,FEE,SLIP
+from paper_limits import Limits
+from strategies import position_budget
 
+def fresh_frame(f,now):
+    interval=f.get('interval')
+    close=f.get('last_close_ms')
+    return interval in INTERVALS and type(close) is int and 0<now*1000-close<=INTERVALS[interval]*1500
+def fresh_analysis(m,now):
+    a=m.get('analysis') or {}
+    return bool(a and 0<=now-a.get('as_of_ms',0)/1000<=5)
 class AutoPaper:
-    def __init__(self,path,market_fetch,live_fetch,enabled=False,clock=time.time,interval=60):
-        self.ledger=PaperLedger(path,clock=clock)
+    def __init__(self,path,market_fetch,live_fetch,enabled=False,clock=time.time,interval=60,limits=Limits()):
+        self.ledger=PaperLedger(path,clock=clock);self.limits=limits
         self.market_fetch=market_fetch;self.live_fetch=live_fetch;self.enabled=enabled
-        self.clock=clock;self.interval=interval;self.stop_event=threading.Event();self.thread=None
-        self.lock=threading.Lock();self.last=dict(state='idle' if enabled else 'disabled')
-    def evaluate(self,m):
-        a=m.get('analysis') or {};f=m.get('selected') or {};now=self.clock()
-        if not a or not 0<=now-a.get('as_of_ms',0)/1000<=5:return dict(state='skip',reason='stale or missing analysis')
-        live=self.live_fetch();account=self.ledger.report(live)
+        self.clock=clock;self.interval=interval;self.stop_event=threading.Event();self.thread=None;self.monitor=None
+        self.lock=threading.Lock();self.action_lock=threading.Lock();self.last=dict(state='idle' if enabled else 'disabled')
+        self.monitor_status=dict(state='idle' if enabled else 'disabled')
+    def _exit(self,account,live,m=None):
+        plan=account['position_plan']
         if account['equity'] is None:return dict(state='skip',reason='fresh mark unavailable')
-        # Fixed illustrative policy. Never add to an existing position.
-        in_position=account['qty']>0
-        risk=a.get('risk',{})
-        if in_position:
-            basis=account['cost_basis'];pnl=account['unrealized_pnl']
-            exit_reason='simulated loss threshold' if basis>0 and pnl/basis<=-.02 else 'simulated gain threshold' if basis>0 and pnl/basis>=.04 else 'technical direction changed' if a.get('technical_bias')=='bearish' and a.get('assessment')!='insufficient_data' else None
-            if not exit_reason:return dict(state='hold',reason='existing virtual position')
-            side='sell';amount=0;reason=exit_reason
+        if not account['qty']:return dict(state='flat')
+        try:_,bid,_,_,_=self.ledger.top(live)
+        except ValueError:return dict(state='skip',reason='fresh quote unavailable')
+        reason=None;now=self.clock()
+        if plan:
+            if float(bid)<=plan['stop']:reason='sampled ATR stop'
+            elif float(bid)>=plan['target']:reason='sampled ATR target'
+            elif m and fresh_analysis(m,now):
+                frames=[m.get('selected') or {}]+m.get('frames',[])
+                f=next((f for f in frames if f.get('interval')==plan['interval'] and fresh_frame(f,now)),{})
+                signal=f.get('strategy_signals',{}).get(plan['strategy'],{})
+                if f.get('last_close_ms',0)>plan['signal_close_ms'] and signal.get('exit') is True:reason='entry policy exit'
         else:
+            # Preserve pre-v0.14 holdings and their old exit thresholds; never invent metadata.
+            pnl=account['unrealized_pnl'];basis=account['cost_basis']
+            if basis>0 and pnl/basis<=-.02:reason='legacy simulated loss threshold'
+            elif basis>0 and pnl/basis>=.04:reason='legacy simulated gain threshold'
+            elif m and fresh_analysis(m,now) and m['analysis'].get('technical_bias')=='bearish' and m['analysis'].get('assessment')!='insufficient_data':reason='legacy technical direction changed'
+        if not reason:return dict(state='hold',reason='existing virtual position',legacy=plan is None)
+        buy_id=plan['entry_id'] if plan else self.ledger.latest_buy_id()
+        if not buy_id:return dict(state='skip',reason='unknown entry identity')
+        if self.stop_event.is_set():return dict(state='skip',reason='stopping')
+        id='auto_exit_'+hashlib.sha256(buy_id.encode()).hexdigest()[:40]
+        fill=self.ledger.place('sell',0,id,live,exit_reason=reason)
+        return dict(state='virtual_fill',side='sell',reason=reason,fill=fill)
+    def evaluate(self,m):
+        with self.action_lock:
+            if self.stop_event.is_set():return dict(state='skip',reason='stopping')
+            live=self.live_fetch();account=self.ledger.report(live)
+            if account['qty']>0:return self._exit(account,live,m)
+            a=m.get('analysis') or {};f=m.get('selected') or {};now=self.clock()
+            if not fresh_analysis(m,now) or not fresh_frame(f,now):return dict(state='skip',reason='stale or missing analysis')
+            if account['equity'] is None:return dict(state='skip',reason='fresh mark unavailable')
+            risk=a.get('risk',{})
+            # Keep existing strict research gates, even when that excludes mean reversion entries.
             if a.get('assessment')!='reviewable' or a.get('technical_bias')!='bullish' or risk.get('level')!='low' or a.get('blockers') or a.get('missing'):return dict(state='skip',reason='entry gates not met')
-            if account['equity']<=9500:return dict(state='skip',reason='virtual account loss guard')
-            amount=min(100,account['cash'])
-            if amount<10:return dict(state='skip',reason='virtual cash insufficient')
-            side='buy';reason='fixed illustrative trend policy'
-        interval=f.get('interval','');close=f.get('last_close_ms')
-        if interval not in ('1m','3m','5m','15m','30m','1h','4h','1d','1w') or type(close) is not int:return dict(state='skip',reason='invalid candle identity')
-        id='auto_'+side+'_'+interval+'_'+str(close)
-        # Ledger idempotency survives restart. A duplicate does not produce a new fill.
-        if any(x['id']==id for x in account['fills']):return dict(state='skip',reason='candle already processed')
-        fill=self.ledger.place(side,amount,id,live)
-        return dict(state='virtual_fill',side=side,reason=reason,fill=fill)
+            signal=f.get('strategy_signals',{}).get('adaptive',{})
+            strategy=signal.get('strategy')
+            if signal.get('entry') is not True or strategy not in ('trend','mean_reversion','breakout'):return dict(state='skip',reason='adaptive policy abstained')
+            limits=self.ledger.limit_status(account['equity'],self.limits,update=True)
+            if limits['reasons']:return dict(state='skip',reason='; '.join(limits['reasons']))
+            _,bid,bq,ask,aq=self.ledger.top(live)
+            price=float(ask)*(1+float(SLIP));reference=f.get('price');atr=f.get('atr')
+            if not isinstance(reference,(int,float)) or not isinstance(atr,(int,float)) or not all(isfinite(x) and x>0 for x in (reference,atr)):return dict(state='skip',reason='invalid reference/ATR')
+            if abs(price/reference-1)*10000>self.limits.max_entry_drift_bps:return dict(state='skip',reason='entry quote drift')
+            distance=atr*self.limits.atr_stop
+            amount=position_budget(account['cash'],account['equity'],price,distance,float(FEE),float(SLIP),self.limits.max_allocation,self.limits.risk_fraction)
+            # Round down to cents and cap by displayed best ask liquidity; no invented deeper fills.
+            from math import floor
+            amount=floor(min(amount,float(aq)*price*(1+float(FEE)),10000)*100)/100
+            if amount<10:return dict(state='skip',reason='virtual budget/liquidity insufficient')
+            interval=f['interval'];close=f['last_close_ms'];id='auto_buy_'+interval+'_'+str(close)
+            if self.ledger.has_fill(id):return dict(state='skip',reason='candle already processed')
+            plan=dict(strategy=strategy,interval=interval,signal_close_ms=close,regime=signal['regime'],stop=price-distance,target=price+distance*self.limits.reward_multiple,entry_price=price,modeled_risk=amount*(1-(price-distance)*(1-float(SLIP))*(1-float(FEE))/(price*(1+float(FEE)))))
+            if self.stop_event.is_set():return dict(state='skip',reason='stopping')
+            fill=self.ledger.place('buy',amount,id,live,plan=plan,limits=self.limits)
+            return dict(state='virtual_fill',side='buy',reason='adaptive virtual entry',strategy=strategy,fill=fill)
+    def check_open(self):
+        with self.action_lock:
+            live=self.live_fetch();account=self.ledger.report(live)
+            self.ledger.limit_status(account['equity'],self.limits,update=True)
+            return self._exit(account,live)
     def run(self):
         while not self.stop_event.is_set():
             try:r=self.evaluate(self.market_fetch())
             except Exception as e:r=dict(state='skip',reason=type(e).__name__)
             with self.lock:self.last=dict(r,checked_epoch=self.clock())
             if self.stop_event.wait(self.interval):break
+    def monitor_run(self):
+        while not self.stop_event.is_set():
+            try:r=self.check_open()
+            except Exception as e:r=dict(state='skip',reason=type(e).__name__)
+            with self.lock:self.monitor_status=dict(r,checked_epoch=self.clock())
+            if self.stop_event.wait(2):break
     def start(self):
         if not self.enabled or self.thread and self.thread.is_alive():return
-        self.stop_event.clear();self.thread=threading.Thread(target=self.run,daemon=True,name='auto-paper');self.thread.start()
+        self.stop_event.clear();self.thread=threading.Thread(target=self.run,daemon=True,name='auto-paper');self.monitor=threading.Thread(target=self.monitor_run,daemon=True,name='paper-monitor')
+        self.thread.start();self.monitor.start()
     def stop(self):
         self.stop_event.set()
-        if self.thread:self.thread.join(timeout=2)
+        for t in (self.thread,self.monitor):
+            if t:t.join(timeout=2)
     def report(self):
-        with self.lock:last=dict(self.last)
-        return dict(enabled=self.enabled,last=last,account=self.ledger.report(self.live_fetch()),
-                    scope='Separate virtual spot account, fixed 100 USDT entry, illustrative 2% loss / 4% gain checks on marked position, 5% initial-equity entry guard. Checks are sampled, not guaranteed stop fills. No real orders or validated strategy.')
+        with self.lock:last=dict(self.last);monitor=dict(self.monitor_status)
+        account=self.ledger.report(self.live_fetch())
+        return dict(enabled=self.enabled,last=last,monitor=monitor,account=account,limits=self.limits.public(),
+                    limit_status=self.ledger.limit_status(account['equity'],self.limits),
+                    performance=self.ledger.strategy_performance(),
+                    scope='Isolated virtual spot account; adaptive policy under strict low-risk bullish gates, including possible exclusion of ranging mean reversion. ATR stop/target fixed at entry, monitored every 2 seconds while enabled; stale quotes prevent fills. Modeled losses may be exceeded by gaps. No real orders or validated strategy.')
