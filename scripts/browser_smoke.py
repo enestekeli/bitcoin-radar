@@ -29,9 +29,13 @@ def run():
             def strategies():
                 m=dict(return_pct=0,max_drawdown_pct=0,trade_count=0,win_rate_pct=None,profit_factor=None,fees=0)
                 return dict(results=[dict(strategy=k,metrics=m,equity=[dict(t=NOW-STEP,equity=10000),dict(t=NOW,equity=10000)],strategy_counts={'flat':2}) for k in ('trend','mean_reversion','breakout','adaptive')],walk_forward=dict(folds=[],metrics=None,fixed_benchmarks=[],abstained_folds=0),scope='Synthetic fixture')
+            watched=[]
             def route(r):
                 path=r.request.url.split('/api/',1)[1].split('?',1)[0]
-                fixtures={'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
+                if path=='watchlist' and r.request.method=='POST':
+                    x=r.request.post_data_json;watched[:]=[dict(chain=x['chain'],address=x['address'],observation_status='not_observed')] if x['action']=='add' else []
+                    r.fulfill(status=200,content_type='application/json',body=json.dumps(x));return
+                fixtures={'watchlist':lambda:dict(items=watched),'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
                     'news':lambda:dict(as_of=NOW/1000,missing=[],short=[],breaking=[],long=[]),
                     'meme-status':lambda:dict(status='warming_up',candidates=[],failures=[],coverage='Fixture'),
                     'analysis-history':lambda:[],'evaluation':lambda:dict(groups=[]),
@@ -59,6 +63,10 @@ def run():
             assert page.locator('#strategyResults table').count()==3
             page.locator('#launchScan').click()
             page.wait_for_function("document.querySelector('#launchResult').textContent.includes('FIXTURE')")
+            page.locator('#launchResult').get_by_role('button',name='Takibe ekle').click()
+            page.wait_for_function("document.querySelector('#watchResult').textContent.includes('not_observed')")
+            page.locator('#watchResult').get_by_role('button',name='Takipten çıkar').click()
+            page.wait_for_function("document.querySelector('#watchResult').textContent.includes('Takip listesi boş')")
             page.set_viewport_size({'width':390,'height':844})
             assert page.locator('#chart').is_visible()
             assert not errors,errors

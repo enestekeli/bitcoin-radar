@@ -18,6 +18,7 @@ from news_reaction import ReactionResearch
 from launch_research import LaunchResearch
 from macro_surprise import report as macro_report
 from macro_context import MacroContext
+from watchlist import Watchlist
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -28,6 +29,7 @@ MEMES=None
 PAPER=None
 HISTORY=None
 AUTO=None
+WATCH=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
@@ -40,6 +42,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/watchlist':
+                result=WATCH.report(MEMES) if WATCH else {'items':[],'scope':'not started'}
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/launch-research':
                 result=LAUNCH.report()
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -107,11 +112,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         code=400;result={'error':'invalid request'}
         try:
-            if self.path not in ('/api/paper','/api/explain') or self.headers.get('Origin') not in ('http://127.0.0.1:8766','http://localhost:8766') or self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('local JSON request required')
+            if self.path not in ('/api/paper','/api/explain','/api/watchlist') or self.headers.get('Origin') not in ('http://127.0.0.1:8766','http://localhost:8766') or self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('local JSON request required')
             size=int(self.headers.get('Content-Length','0'))
             if not 1<=size<=4096:raise ValueError('invalid request size')
             req=json.loads(self.rfile.read(size))
-            if self.path=='/api/explain':
+            if self.path=='/api/watchlist':
+                if WATCH is None:raise ValueError('watchlist not started')
+                result=WATCH.change(req['action'],req['chain'],req['address']);code=200
+            elif self.path=='/api/explain':
                 report=HISTORY.detail(int(req['id'])) if HISTORY else None
                 if not report:raise ValueError('archived analysis required')
                 if not EXPLAIN_LOCK.acquire(blocking=False):raise ValueError('model busy')
@@ -129,6 +137,7 @@ if __name__=='__main__':
     MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
+    WATCH=Watchlist(ROOT/'watchlist.sqlite3')
     LIVE.start();LIQ.start()
     def auto_market():
         result=market('auto',LIVE,NEWS,CAL,MACRO)
