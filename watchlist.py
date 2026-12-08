@@ -8,6 +8,8 @@ class Watchlist:
         with closing(self.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS watchlist (chain TEXT NOT NULL, token TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY(chain,token))')
             db.execute('CREATE TABLE IF NOT EXISTS watch_observations (chain TEXT NOT NULL,token TEXT NOT NULL,attempt REAL NOT NULL,status TEXT NOT NULL,observed REAL,payload TEXT,PRIMARY KEY(chain,token))')
+            db.execute('CREATE TABLE IF NOT EXISTS watch_security (chain TEXT NOT NULL,token TEXT NOT NULL,attempt REAL NOT NULL,status TEXT NOT NULL,observed REAL,payload TEXT,delta TEXT,PRIMARY KEY(chain,token))')
+            db.execute('CREATE TABLE IF NOT EXISTS watch_security_samples (chain TEXT NOT NULL,token TEXT NOT NULL,observed INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(chain,token,observed))')
             db.execute('CREATE TABLE IF NOT EXISTS watch_samples (chain TEXT NOT NULL,token TEXT NOT NULL,pool TEXT NOT NULL,observed INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(chain,token,observed))')
     def db(self):return sqlite3.connect(self.path,timeout=10)
     def change(self,action,chain,token):
@@ -16,7 +18,7 @@ class Watchlist:
         with closing(self.db()) as db,db:
             db.execute('BEGIN IMMEDIATE')
             if action=='remove':
-                for table in ('watchlist','watch_observations','watch_samples'):db.execute('DELETE FROM '+table+' WHERE chain=? AND token=?',(chain,token))
+                for table in ('watchlist','watch_observations','watch_samples','watch_security','watch_security_samples'):db.execute('DELETE FROM '+table+' WHERE chain=? AND token=?',(chain,token))
             else:
                 if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=?',(chain,token)).fetchone():
                     if db.execute('SELECT COUNT(*) FROM watchlist').fetchone()[0]>=100:raise ValueError('watchlist limit 100')
@@ -26,6 +28,7 @@ class Watchlist:
         with closing(self.db()) as db:
             rows=db.execute('SELECT chain,token,added FROM watchlist ORDER BY added DESC,chain,token').fetchall()
             observations={(c,t):(a,s,o,p) for c,t,a,s,o,p in db.execute('SELECT chain,token,attempt,status,observed,payload FROM watch_observations')}
+            security={(c,t):(a,s,o,p,d) for c,t,a,s,o,p,d in db.execute('SELECT chain,token,attempt,status,observed,payload,delta FROM watch_security')}
         # Use only already collected observations; never imply a new lookup occurred.
         result=[]
         for chain,token,added in rows:
@@ -36,6 +39,11 @@ class Watchlist:
                 attempt,status,observed,payload=obs
                 state='observed' if status=='observed' and observed is not None and 0<=self.clock()-observed<=900 else 'stale' if payload else status
                 dedicated=dict(status=state,last_attempt=attempt,observed=observed,provider_status=status,latest=json.loads(payload) if payload else None)
-            result.append(dict(chain=chain,address=token,added=added,latest=latest,dedicated=dedicated,
+            sec=None;item=security.get((chain,token))
+            if item:
+                attempt,status,observed,payload,delta=item
+                state='observed' if payload and not status.startswith('unavailable') and observed is not None and 0<=self.clock()-observed<=3600 else 'stale' if payload else status
+                sec=dict(status=state,provider_status=status,observed=observed,last_attempt=attempt,latest=json.loads(payload) if payload else None,changes=json.loads(delta) if delta else None)
+            result.append(dict(chain=chain,address=token,added=added,latest=latest,dedicated=dedicated,security_refresh=sec,
                                observation_status='not_observed' if latest is None else 'recent_observation' if 0<=self.clock()-latest['observed']<=600 else 'stale'))
-        return dict(items=result,scope='Existing GeckoTerminal archive and separate bounded DEX Screener token polls. Up to 10 tokens per minute, minimum 5 minutes between attempts per token; 100 tokens can take longer. No provider timestamp guarantee, dedicated security recheck, transfers or alerts.')
+        return dict(items=result,scope='Existing GeckoTerminal archive and separate bounded DEX Screener token polls. Up to 10 tokens per minute, minimum 5 minutes between attempts per token; 100 tokens can take longer. Independent GoPlus security rechecks: up to 3 per minute, minimum 30 minutes per token. No provider timestamp guarantee, transfer verification or alerts.')

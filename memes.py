@@ -133,6 +133,8 @@ class MemeRadar:
         self.last_success=None
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS samples (chain TEXT, pool TEXT, token TEXT, observed INTEGER, payload TEXT, PRIMARY KEY(chain,pool,observed))')
+            db.execute('CREATE INDEX IF NOT EXISTS samples_token_time ON samples(chain,token,observed DESC)')
+            db.execute('CREATE INDEX IF NOT EXISTS samples_retention ON samples(observed)')
     def db(self):return sqlite3.connect(self.path,timeout=10)
     def start(self):
         if self.thread and self.thread.is_alive():return
