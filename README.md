@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.13
+# Bitcoin Radar v0.20
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -92,3 +92,5 @@ v0.19 paired fixed/trailing stop research: same four strategies, dates, costs, r
 Independent watched-token security refresh: up to 3 GoPlus attempts per minute, minimum 30 minutes between attempts per token, oldest-attempt ordering. Exact chain/address, previous successful snapshot retained on failure, stale after one hour or failed refresh. Newly reported and no-longer-reported flags, matched holder-account share changes; absent flags never imply resolved risk. Seven-day local security archive, removal clears it; no real on-chain transfer inference. Index discovery history by token/time and retention.
 
 Optional on-chain research (Ethereum only): set BITCOIN_RADAR_ETH_RPC to a permitted HTTPS JSON-RPC endpoint, kept in local environment. No wallet, private key, transaction submission or default third-party endpoint. User-triggered exact ERC-20 Transfer log lookup across last 120 finalized blocks, validates chain ID, block freshness and identity, log topic/address/range/duplicates, caps response size and 2000 logs, caches two minutes. Top 50 by raw amount; large flag >=0.1% of end-block reported total supply (unknown if supply call fails). Zero-address events labelled mint/burn events; not proof of owner, economic transfer, exchange deposit, buy or sale. No Solana support, continuous on-chain indexing, or live RPC validation yet. Standard RPC: https://ethereum.org/developers/docs/apis/json-rpc/.
+
+Windows quick start (PowerShell, project directory): `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`, then `powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1`. Python 3.12 recommended; the setup uses an isolated .venv, installs requirements and checks tests; does not change machine execution policy or install system software. Optional launcher flags -Diagnostics and -ReplayStress. Logs under logs/radar.log, 2 MB rotation with 3 backups, fixed component/state/error class only (no endpoint secrets or request bodies). Windows CI exercises installer and launcher parsing, not a live Windows soak.

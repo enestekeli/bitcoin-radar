@@ -12,3 +12,5 @@ macro_surprises.json
 
 macro_dxy.csv
 macro_gold.csv
+
+logs/

@@ -5,6 +5,7 @@ from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
 from walls import WallTracker
 from depth_history import buckets as heatmap_buckets
+from system_log import event as log_event
 
 URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade'
 
@@ -26,6 +27,7 @@ class LiveMarket:
         if self.thread:self.thread.join(timeout=15)
 
     def invalidate(self,status,error=None):
+        log_event('spot_stream',status,error)
         with self.lock:
             self.status=status; self.error=error
             self.cached_book=None; self.cached_flow=None; self.published_at=None

@@ -24,6 +24,7 @@ from depth_history import DepthHistory
 from watch_scanner import WatchScanner
 from watch_security import WatchSecurity
 from chain_transfers import TransferResearch
+from system_log import configure as configure_log,event as log_event
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -126,6 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                 code=503 if 'error' in result else 200; data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode(); content='application/json; charset=utf-8'
             else:code=404; data=b'Not found'; content='text/plain'
         except Exception as e:
+            log_event('http','get_failed',type(e).__name__)
             code=503; content='application/json'; data=json.dumps({'error':type(e).__name__}).encode()
         self.send_response(code); self.send_header('Content-Type',content); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
     def do_POST(self):
@@ -148,10 +150,12 @@ class Handler(BaseHTTPRequestHandler):
                 if PAPER is None:raise ValueError('paper ledger not started')
                 result=PAPER.place(req['side'],req.get('amount',0),req['id'],LIVE.report());code=200
         except (ValueError,KeyError,TypeError,IndexError) as e:result={'error':str(e)}
-        except Exception:code=503;result={'error':'paper ledger unavailable'}
+        except Exception as e:
+            log_event('http','post_failed',type(e).__name__);code=503;result={'error':'local operation unavailable'}
         data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode()
         self.send_response(code);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 if __name__=='__main__':
+    configure_log(ROOT/'logs');log_event('app','starting')
     NEWS=NewsCollector(get,ROOT/'news.sqlite3');NEWS.start()
     MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
@@ -170,5 +174,7 @@ if __name__=='__main__':
     AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1',limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'));AUTO.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
+    except KeyboardInterrupt:pass
     finally:
+        log_event('app','stopping')
         AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

@@ -1,3 +1,4 @@
+from system_log import event as log_event
 """Bounded independent polling of exact watched base-token identities."""
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor,as_completed
@@ -43,7 +44,8 @@ class WatchScanner:
     def run(self):
         while not self.stop_event.is_set():
             try:self.scan();self.error=None
-            except Exception as e:self.error=type(e).__name__
+            except Exception as e:
+                self.error=type(e).__name__;log_event('watch_scanner','scan_failed',self.error)
             if self.stop_event.wait(self.period):break
     def start(self):
         if self.thread and self.thread.is_alive():return

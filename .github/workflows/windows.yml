@@ -1,0 +1,22 @@
+name: Windows setup
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install in isolated venv and run tests
+        shell: pwsh
+        run: ./setup.ps1
+      - name: Parse launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'start.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw 'Launcher syntax error' }

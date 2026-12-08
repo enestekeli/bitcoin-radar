@@ -1,3 +1,4 @@
+from system_log import event as log_event
 """Opt-in, isolated virtual spot strategy research. No exchange order API."""
 import threading,time,hashlib
 from math import isfinite
@@ -94,13 +95,15 @@ class AutoPaper:
     def run(self):
         while not self.stop_event.is_set():
             try:r=self.evaluate(self.market_fetch())
-            except Exception as e:r=dict(state='skip',reason=type(e).__name__)
+            except Exception as e:
+                log_event('auto_paper','cycle_failed',type(e).__name__);r=dict(state='skip',reason=type(e).__name__)
             with self.lock:self.last=dict(r,checked_epoch=self.clock())
             if self.stop_event.wait(self.interval):break
     def monitor_run(self):
         while not self.stop_event.is_set():
             try:r=self.check_open()
-            except Exception as e:r=dict(state='skip',reason=type(e).__name__)
+            except Exception as e:
+                log_event('auto_paper','cycle_failed',type(e).__name__);r=dict(state='skip',reason=type(e).__name__)
             with self.lock:self.monitor_status=dict(r,checked_epoch=self.clock())
             if self.stop_event.wait(2):break
     def start(self):

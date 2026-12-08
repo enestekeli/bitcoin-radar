@@ -1,3 +1,4 @@
+from system_log import event as log_event
 """Bounded sampled displayed-liquidity archive; no execution/cancellation inference."""
 import json,sqlite3,time,threading,math
 from contextlib import closing
@@ -56,6 +57,7 @@ class DepthHistory:
                 self.sample()
                 with self.lock:self.last_error=None
             except Exception as e:
+                log_event('depth_history','sample_failed',type(e).__name__)
                 with self.lock:self.last_error=type(e).__name__
             if self.stop_event.wait(STEP):break
     def start(self):

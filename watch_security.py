@@ -1,3 +1,4 @@
+from system_log import event as log_event
 """Bounded refresh of provider-reported security, independent of discovery and pricing."""
 import json,threading,time
 from contextlib import closing
@@ -48,7 +49,8 @@ class WatchSecurity:
     def run(self):
         while not self.stop_event.is_set():
             try:self.scan();self.error=None
-            except Exception as e:self.error=type(e).__name__
+            except Exception as e:
+                self.error=type(e).__name__;log_event('watch_security','scan_failed',self.error)
             if self.stop_event.wait(self.period):break
     def start(self):
         if self.thread and self.thread.is_alive():return
