@@ -38,7 +38,10 @@ def collect(get,clock=lambda:int(time()*1000)):
         for f in as_completed(work):
             try:rows.append(f.result())
             except Exception as e:errors[work[f]]=type(e).__name__
-    now=clock();valid=[]
+    return revalidate(dict(as_of_ms=clock(),quotes=rows,errors=errors),clock())
+
+def revalidate(snapshot,now):
+    rows=snapshot['quotes'];errors=dict(snapshot['errors']);valid=[]
     for r in rows:
         age=now-r['received_ms']
         if not 0<=age<=5000 or (r['exchange_ms'] is not None and now-r['exchange_ms']>5000):
@@ -48,5 +51,5 @@ def collect(get,clock=lambda:int(time()*1000)):
     dispersion=None
     if len(valid)>=2 and max(r['received_ms'] for r in valid)-min(r['received_ms'] for r in valid)<=2000:
         mids=[r['mid'] for r in valid];dispersion=(max(mids)-min(mids))/(sum(mids)/len(mids))*10000
-    return dict(as_of_ms=now,quotes=valid,errors=errors,dispersion_bps=dispersion,
+    return dict(as_of_ms=snapshot['as_of_ms'],quotes=valid,errors=errors,dispersion_bps=dispersion,
                 scope='BTC/USDT spot REST snapshots; receipt-only timestamps do not prove simultaneous exchange quotes. Not executable arbitrage.')

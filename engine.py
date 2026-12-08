@@ -43,7 +43,7 @@ def analyze(rows,interval,now=None):
     if not 0<now-rows[-1]['end']<=ms*1.5:raise ValueError('stale or open candle feed')
     c=[x['c'] for x in rows]; price=c[-1]; e={n:ema(c,n) for n in (9,21,50,100,200)}
     tr=[rows[0]['h']-rows[0]['l']]+[max(x['h']-x['l'],abs(x['h']-p['c']),abs(x['l']-p['c'])) for p,x in zip(rows,rows[1:])]
-    atr=wilder(tr,14)[-1]; strength=abs(e[21][-1]-e[50][-1])/max(atr,1e-12)
+    atr_series=wilder(tr,14);atr=atr_series[-1]; strength=abs(e[21][-1]-e[50][-1])/max(atr,1e-12)
     direction='bullish' if e[21][-1]>e[50][-1] and price>e[21][-1] else 'bearish' if e[21][-1]<e[50][-1] and price<e[21][-1] else 'mixed'
     fast=ema(c,12); slow=ema(c,26); mac=[a-b for a,b in zip(fast,slow) if a is not None and b is not None]; sig=ema(mac,9)[-1]
     base=median([x['v'] for x in rows[-21:-1]]); vr=rows[-1]['v']/base if base else None
@@ -59,9 +59,9 @@ def analyze(rows,interval,now=None):
     vwap=sum(x['q'] for x in window)/volume if volume else None
     cvd=sum(2*x['b']-x['q'] for x in rows[-10:])
     from strategies import STRATEGIES,policy
-    rs=rsi(c);atr_series=wilder(tr,14)
+    rs=rsi(c)
     signals={k:policy(rows,len(rows)-1,e[21],e[50],atr_series,rs,k) for k in STRATEGIES}
-    return dict(strategy_signals=signals,structure=market_structure(rows[-120:]),regime=regime(rows,atr,strength),interval=interval,price=price,direction=direction,rsi=rsi(c)[-1],atr=atr,atr_pct=100*atr/price,trend_strength=strength,relative_volume=vr,taker_buy_share=taker,macd_histogram=mac[-1]-sig,support=support,resistance=resistance,ema={str(k):v[-120:] for k,v in e.items()},candles=rows[-120:],bollinger=dict(lower=avg-2*sd,middle=avg,upper=avg+2*sd),rolling_vwap_20=vwap,quote_delta_10=cvd,last_close_ms=rows[-1]['end'])
+    return dict(strategy_signals=signals,structure=market_structure(rows[-120:]),regime=regime(rows,atr,strength),interval=interval,price=price,direction=direction,rsi=rs[-1],atr=atr,atr_pct=100*atr/price,trend_strength=strength,relative_volume=vr,taker_buy_share=taker,macd_histogram=mac[-1]-sig,support=support,resistance=resistance,ema={str(k):v[-120:] for k,v in e.items()},candles=rows[-120:],bollinger=dict(lower=avg-2*sd,middle=avg,upper=avg+2*sd),rolling_vwap_20=vwap,quote_delta_10=cvd,last_close_ms=rows[-1]['end'])
 
 def frame_rank(frames,mode):
     preferred={'scalp':['1m','3m','5m','15m'],'day':['5m','15m','30m','1h'],'swing':['1h','4h','1d'],'auto':['1m','3m','5m','15m','30m','1h']}[mode]

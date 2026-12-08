@@ -45,7 +45,7 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
     if mode not in MODES:raise ValueError('invalid mode')
     frames=[]; news=[]; missing=[]; book=None; futures_context=None; source_status={}
     from derivatives import fetch as fetch_futures
-    from venues import collect as collect_venues
+    from venues import collect as collect_venues,revalidate as validate_venues
     from oi_history import fetch as fetch_oi
     venue_context=None;oi_context=None
     def frame(i):
@@ -81,7 +81,6 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
     if not frames:return dict(error='Mum verisine ulaşılamadı',missing=missing)
     try:chosen=choose_frame(frames,mode)
     except ValueError as e:return dict(error=str(e),missing=missing)
-    if venue_context and venue_context['errors']:source_status['venue_quotes']='partial'
     news_context=collector.report() if collector else None
     if news_context:
         news=news_context['news']
@@ -91,6 +90,14 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
     if calendar_context and not calendar_context['available']:missing.append('economic calendar unavailable')
     if book and not 0<=int(time.time()*1000)-book['received_ms']<=10000:
         missing.append('stale depth snapshot');book=None
+    final_ms=int(time.time()*1000)
+    if venue_context:
+        venue_context=validate_venues(venue_context,final_ms)
+        source_status['venue_quotes']='partial' if venue_context['quotes'] and venue_context['errors'] else 'ok' if venue_context['quotes'] else 'unavailable'
+    if futures_context and not 0<=final_ms-futures_context['as_of_ms']<=120000:
+        futures_context=None;missing.append('stale derivatives');source_status['derivatives']='unavailable'
+    if oi_context and not 0<=final_ms-oi_context['as_of_ms']<=900000:
+        oi_context=None;missing.append('stale OI');source_status['oi_history']='unavailable'
     # Acquire live state after slower news/calendar work, not before it.
     live_data=live.report() if live else {'status':'disabled','book':None,'flow':None}
     if live_data['book']:
