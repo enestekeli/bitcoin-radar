@@ -13,6 +13,8 @@ from analysis_history import AnalysisHistory
 from llm_explain import explain
 from liquidations import LiquidationStream
 from auto_paper import AutoPaper
+from etf import ETFCollector
+from news_reaction import ReactionResearch
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 LIQ=LiquidationStream()
@@ -24,6 +26,8 @@ HISTORY=None
 AUTO=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
+ETF=ETFCollector(get)
+REACTION=ReactionResearch(get)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlsplit(self.path)
@@ -59,6 +63,12 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/backtest':
                 q=parse_qs(url.query)
                 result=run_research(get,q.get('interval',['15m'])[0],int(q.get('days',['14'])[0]))
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/etf':
+                result=ETF.report()
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/news-reaction':
+                result=REACTION.report(NEWS.report()['news']) if NEWS else {'status':'unavailable','rows':[]}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/news':
                 result=NEWS.report() if NEWS else {'error':'not started'}

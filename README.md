@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.11
+# Bitcoin Radar v0.12
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -54,3 +54,5 @@ Terminal v0.11: responsive dark layout, section navigation, chart-first display,
 Terminal charts: observed 20-level cumulative depth, browser-sampled session CVD (300 points, reset on unavailable/new session), historical OI quantity, source health tiles with stale labels, and local in-page threshold crossing alerts for fresh spot mid and complete risk analysis. Alerts are disabled until configured, initial samples establish baselines, no push notifications or background monitoring after tab closure. The CVD chart is sampled from API reports, not a tick-level archive.
 
 The separate Browser smoke workflow runs Chromium against mocked API responses and checks chart zoom, pan, overlay controls, reset, local alert activation and responsive viewport. It does not contact exchanges or verify live provider behavior. Browser test dependency is separate from the application runtime.
+
+Macro v0.12: on-demand Farside US spot BTC ETF daily flow table parser with strict headers, explicit missing fund values, sum validation and 15-minute cache; third-party source, no intraday official flow feed. News reaction uses first local observation of recent high-priority headlines, excludes event-containing 5m candle and measures 5/15/60m closed-candle changes; not actual event time or causality. Browser CI pinned to Ubuntu 24.04 because Playwright 1.51 failed to install on Ubuntu 26.04. Live provider access remains unverified.
