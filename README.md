@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.4
+# Bitcoin Radar v0.5
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -22,3 +22,5 @@ Trade-level volume profile uses quote notional in 10 USDT price buckets, contigu
 Market structure: delayed confirmed pivots, close-based BOS/CHoCH, wick-only sweep candidates, three-candle FVG, last-opposite-candle order block candidates, equal-level liquidity candidates, pivot trendlines and market regime. These are heuristics, not evidence of institutional orders. Chart displays recent structure events and active zones; pivot confirmation uses only already closed candles. Tests cover prefix invariance.
 
 Visible liquidity walls: sampled synchronized book, complete 10 USDT buckets within +/-20 bps, threshold max(100k USDT, 4x median of other nonempty same-side buckets). Rapid reductions are transient observations, not verified cancellations or spoofing. Scenario geometry compares nearest support and resistance with ATR buffer and explicit hypothetical round-trip cost; not a signal or recommendation. No live execution.
+
+News v0.5: six public RSS feeds (Fed, BLS CPI/PPI/employment, SEC, Cointelegraph), 60-second server polling while app runs, 90-day SQLite retention, first-seen timestamp, exact-title grouping, source health and horizon filters. Excerpts are feed text, not AI summaries. No event time invented. BLS iCalendar releases show timezone-aware local times and a heuristic near-release risk flag. Official feed URLs are documented but network access, calendar compatibility and coverage must be validated; no ETF flow provider or FOMC calendar yet. BLS https://www.bls.gov/feed/ and https://www.bls.gov/help/hlpiCAL.htm ; SEC https://www.sec.gov/newsroom/press-releases

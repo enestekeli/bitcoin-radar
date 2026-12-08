@@ -1,1 +1,2 @@
 websocket-client==1.8.0
+tzdata>=2025.2

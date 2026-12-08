@@ -39,7 +39,7 @@ def rss(name,url):
         out.append(dict(source=name,title=title,link=link,published=dt.isoformat(),age_hours=age,priority=priority,category=tag,possible_impact=impact,horizon='short' if age<=24 else 'long_context',event_time=None,verification='headline_only'))
     return out
 
-def market(mode,live=None):
+def market(mode,live=None,collector=None,calendar=None):
     if mode not in MODES:raise ValueError('invalid mode')
     frames=[]; news=[]; missing=[]; book=None; futures_context=None; source_status={}
     from derivatives import fetch as fetch_futures
@@ -52,7 +52,8 @@ def market(mode,live=None):
         futures={ex.submit(frame,i):('frame',i) for i in MODES[mode]}
         futures[ex.submit(depth)]=('book','depth')
         futures[ex.submit(fetch_futures,get)]=('futures','derivatives')
-        for name,url in FEEDS.items():futures[ex.submit(rss,name,url)]=('news',name)
+        if collector is None:
+            for name,url in FEEDS.items():futures[ex.submit(rss,name,url)]=('news',name)
         for f in as_completed(futures):
             kind,name=futures[f]
             try:
@@ -75,13 +76,23 @@ def market(mode,live=None):
     flow=live_data['flow']
     if not flow or not flow['windows'].get('60',{}).get('complete'):
         missing.append('60s trade flow incomplete')
+    news_context=collector.report() if collector else None
+    if news_context:
+        news=news_context['news']
+        missing.extend('news '+s for s in news_context['missing'])
+        source_status.update({s:'unavailable' if s in news_context['missing'] else 'ok' for s in news_context['source_status']})
+    calendar_context=calendar.report() if calendar else None
+    if calendar_context and not calendar_context['available']:missing.append('economic calendar unavailable')
     news.sort(key=lambda n:n['age_hours'])
     unique={}
     for n in news:unique.setdefault(n['title'].casefold().strip(),n)
     from market_risk import enrich_risk
     from scenarios import scenario_geometry
     news=list(unique.values()); risk=enrich_risk(risk_report(chosen,frames,book,news,missing),chosen,flow,futures_context)
-    return dict(as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
+    if calendar_context and calendar_context['imminent']:
+        risk['score']=min(100,risk['score']+20);risk['reasons'].append(dict(points=20,reason='Yakın ekonomik veri açıklaması'))
+        if risk['level']!='incomplete':risk['level']='high' if risk['score']>=60 else 'medium' if risk['score']>=30 else 'low'
+    return dict(news_context=news_context,calendar=calendar_context,as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
 
 def meme_scan():
     profiles=get(DEX+'token-profiles/latest/v1')
