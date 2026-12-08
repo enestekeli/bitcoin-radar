@@ -1,9 +1,15 @@
-# Bitcoin Radar
+# Bitcoin Radar v0.2
+Read-only BTCUSDT spot research prototype. Python 3.10+, standard library only. No API keys or orders.
 
-Read-only Bitcoin and crypto market research terminal. No order execution, API credentials or guaranteed trade signals.
+Run:
+- python -m unittest discover -s tests -v
+- python app.py
+- Open http://127.0.0.1:8766
 
-Python 3.10+ (standard library). Run `python -m unittest discover -s tests -v` and `python app.py`; open http://127.0.0.1:8766.
+Auto mode ranks 1m–1h candidates using trend, relative volume, ATR and higher-timeframe agreement; 4h and 1d provide context. Scalp/day/swing modes constrain candidates. Selection score is a heuristic, not expected returns. Closed candles only; gaps and stale candles rejected. EMA, RSI, ATR, MACD, Bollinger bands, rolling VWAP, quote-volume delta, pivots, REST order book, RSS headline classification, DEX profile screening. The quote-volume delta is aggregated from candles, not a real-time trade-level CVD. DEX profiles are not verified memecoins or new launches. Book imbalance requires both sides to cover the same 20 bps band. Stale snapshots and missing inputs invalidate definitive risk classification.
 
-Initial scope: closed candle technical analysis, adaptive timeframe selection, REST depth, news headline classification, DEX candidate discovery and dark dashboard. All incomplete feeds are explicitly flagged. Risk scores are uncalibrated heuristics, not probabilities. Live providers require network validation.
+Roadmap: synchronized WebSocket depth/trades, futures OI and funding, multi-exchange feeds, verified news and event calendar, contract security and holder metrics, historical replay and paper trading including costs, calibration and audit. No automatic orders.
 
-Roadmap: synchronized WebSocket book, trade flow, futures metrics, verified news summaries, token security, paper trading and walk-forward validation.
+Live provider connectivity is not verified. Risk and timeframe heuristics are uncalibrated. RSS summaries are headline rules, not article verification. Research only.
+
+Sources: https://github.com/binance/binance-spot-api-docs ; https://docs.dexscreener.com/api/reference ; https://www.federalreserve.gov/feeds/press_all.xml ; https://cointelegraph.com/rss
