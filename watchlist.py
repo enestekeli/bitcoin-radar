@@ -1,29 +1,41 @@
 """Persistent local research watchlist, keyed by chain and contract address."""
-import sqlite3,time
+import sqlite3,time,json
+from contextlib import closing
 from memes import address,NETWORKS
 class Watchlist:
     def __init__(self,path,clock=time.time):
         self.path=str(path);self.clock=clock
-        with self.db() as db:db.execute('CREATE TABLE IF NOT EXISTS watchlist (chain TEXT NOT NULL, token TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY(chain,token))')
+        with closing(self.db()) as db,db:
+            db.execute('CREATE TABLE IF NOT EXISTS watchlist (chain TEXT NOT NULL, token TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY(chain,token))')
+            db.execute('CREATE TABLE IF NOT EXISTS watch_observations (chain TEXT NOT NULL,token TEXT NOT NULL,attempt REAL NOT NULL,status TEXT NOT NULL,observed REAL,payload TEXT,PRIMARY KEY(chain,token))')
+            db.execute('CREATE TABLE IF NOT EXISTS watch_samples (chain TEXT NOT NULL,token TEXT NOT NULL,pool TEXT NOT NULL,observed INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(chain,token,observed))')
     def db(self):return sqlite3.connect(self.path,timeout=10)
     def change(self,action,chain,token):
         if action not in ('add','remove') or chain not in NETWORKS or not address(chain,token):raise ValueError('invalid watchlist action or identity')
         token=address(chain,token)
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('BEGIN IMMEDIATE')
-            if action=='remove':db.execute('DELETE FROM watchlist WHERE chain=? AND token=?',(chain,token))
+            if action=='remove':
+                for table in ('watchlist','watch_observations','watch_samples'):db.execute('DELETE FROM '+table+' WHERE chain=? AND token=?',(chain,token))
             else:
                 if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=?',(chain,token)).fetchone():
                     if db.execute('SELECT COUNT(*) FROM watchlist').fetchone()[0]>=100:raise ValueError('watchlist limit 100')
                     db.execute('INSERT INTO watchlist VALUES (?,?,?)',(chain,token,self.clock()))
         return dict(action=action,chain=chain,address=token)
     def report(self,radar=None):
-        with self.db() as db:rows=db.execute('SELECT chain,token,added FROM watchlist ORDER BY added DESC,chain,token').fetchall()
+        with closing(self.db()) as db:
+            rows=db.execute('SELECT chain,token,added FROM watchlist ORDER BY added DESC,chain,token').fetchall()
+            observations={(c,t):(a,s,o,p) for c,t,a,s,o,p in db.execute('SELECT chain,token,attempt,status,observed,payload FROM watch_observations')}
         # Use only already collected observations; never imply a new lookup occurred.
         result=[]
         for chain,token,added in rows:
             history=radar.history(chain,token) if radar else []
             latest=history[0] if history else None
-            result.append(dict(chain=chain,address=token,added=added,latest=latest,
+            dedicated=None;obs=observations.get((chain,token))
+            if obs:
+                attempt,status,observed,payload=obs
+                state='observed' if status=='observed' and observed is not None and 0<=self.clock()-observed<=900 else 'stale' if payload else status
+                dedicated=dict(status=state,last_attempt=attempt,observed=observed,provider_status=status,latest=json.loads(payload) if payload else None)
+            result.append(dict(chain=chain,address=token,added=added,latest=latest,dedicated=dedicated,
                                observation_status='not_observed' if latest is None else 'recent_observation' if 0<=self.clock()-latest['observed']<=600 else 'stale'))
-        return dict(items=result,scope='Local watchlist only; observations from existing GeckoTerminal scan archive. No dedicated price polling, transfers, alerts or investment ranking.')
+        return dict(items=result,scope='Existing GeckoTerminal archive and separate bounded DEX Screener token polls. Up to 10 tokens per minute, minimum 5 minutes between attempts per token; 100 tokens can take longer. No provider timestamp guarantee, dedicated security recheck, transfers or alerts.')

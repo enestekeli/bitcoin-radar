@@ -18,14 +18,14 @@ def profile_ids(raw,limit=12):
         if len(ids)>=limit:break
     return ids
 
-def pair_candidate(raw,chain,token,now):
+def pair_candidate(raw,chain,token,now,max_age_days=7):
     if not isinstance(raw,list):raise ValueError('invalid token pair response')
     candidates=[]
     for p in raw[:100]:
         if not isinstance(p,dict) or p.get('chainId')!=chain or address(chain,(p.get('baseToken') or {}).get('address'))!=token:continue
         pool=address(chain,p.get('pairAddress'))
         ts=number(p.get('pairCreatedAt'))
-        if not pool or ts is None or not 0<=now-ts/1000<=7*86400:continue
+        if not pool or ts is None or not 0<=now-ts/1000 or (max_age_days is not None and now-ts/1000>max_age_days*86400):continue
         liq=number((p.get('liquidity') or {}).get('usd'))
         vol=p.get('volume') or {};tx=(p.get('txns') or {}).get('h1') or {};base=p['baseToken']
         c=dict(chain=chain,address=token,pool=pool,symbol=str(base.get('symbol') or '?')[:80],

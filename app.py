@@ -20,6 +20,7 @@ from macro_surprise import report as macro_report
 from macro_context import MacroContext
 from watchlist import Watchlist
 from depth_history import DepthHistory
+from watch_scanner import WatchScanner
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -143,6 +144,7 @@ if __name__=='__main__':
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     WATCH=Watchlist(ROOT/'watchlist.sqlite3')
+    WATCH_SCANNER=WatchScanner(WATCH,get);WATCH_SCANNER.start()
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     def auto_market():
@@ -155,4 +157,4 @@ if __name__=='__main__':
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:
-        AUTO.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        AUTO.stop();WATCH_SCANNER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
