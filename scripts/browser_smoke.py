@@ -1,0 +1,61 @@
+"""Headless browser interaction checks against synthetic, deterministic data."""
+import json,threading
+from pathlib import Path
+from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+from functools import partial
+from playwright.sync_api import sync_playwright
+from engine import analyze
+
+ROOT=Path(__file__).resolve().parents[1]
+STEP=900000
+NOW=1800000000000
+def market():
+    rows=[]
+    for i in range(250):
+        p=60000+i*10
+        t=NOW-(250-i)*STEP
+        rows.append(dict(t=t,end=t+STEP-1,o=p,h=p+50,l=p-50,c=p+10,v=10,q=p*10,b=p*6))
+    f=analyze(rows,'15m',NOW)
+    return dict(as_of='2027-01-15T08:00:00+00:00',selected=f,analysis=dict(assessment='insufficient_data',summary='Synthetic fixture',interval='15m',horizon='fast',technical_bias='bullish',blockers=['Test'],missing=['fixture'],evidence=[],conflicts=[],caveat='Fixture'),frames=[f],selection=[],risk=dict(score=40,level='incomplete',reasons=[]),scenarios=[],depth=None,missing=['fixture'],source_status={},news_context=None,calendar=None,derivatives=None,venues=None,oi_history=None)
+
+def run():
+    server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch(headless=True)
+            page=browser.new_page(viewport={'width':1440,'height':1000})
+            errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            def route(r):
+                path=r.request.url.split('/api/',1)[1].split('?',1)[0]
+                fixtures={'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
+                    'news':lambda:dict(as_of=NOW/1000,missing=[],short=[],breaking=[],long=[]),
+                    'meme-status':lambda:dict(status='warming_up',candidates=[],failures=[],coverage='Fixture'),
+                    'analysis-history':lambda:[],'evaluation':lambda:dict(groups=[]),
+                    'paper':lambda:dict(cash=10000,qty=0,equity=10000,realized_pnl=0,unrealized_pnl=0,fills=[],scope='Fixture'),
+                    'auto-paper':lambda:dict(enabled=False,last={'state':'disabled'})}
+                r.fulfill(status=200,content_type='application/json',body=json.dumps(fixtures.get(path,lambda:{})(),allow_nan=False))
+            page.route('**/api/**',route)
+            page.goto('http://127.0.0.1:'+str(server.server_port))
+            page.locator('#refresh').click()
+            page.wait_for_function("document.querySelector('#chartReadout').textContent.includes('80/120')")
+            page.locator('#zoomIn').click()
+            page.wait_for_function("document.querySelector('#chartReadout').textContent.includes('60/120')")
+            chart=page.locator('#chart');chart.focus();chart.press('ArrowLeft')
+            assert page.evaluate('view.offset')==5
+            page.locator('#showEma21').uncheck()
+            page.locator('#chartReset').click()
+            assert page.evaluate('view.offset')==0
+            page.locator('#alertAbove').fill('65000');page.locator('#alertApply').click()
+            assert 'Etkin' in page.locator('#alertStatus').inner_text()
+            page.locator('#alertClear').click()
+            assert 'Kapalı' in page.locator('#alertStatus').inner_text()
+            assert page.locator('#healthGrid .health-item').count()>=8
+            page.set_viewport_size({'width':390,'height':844})
+            assert page.locator('#chart').is_visible()
+            assert not errors,errors
+            browser.close()
+        print('Browser smoke: desktop/mobile layout, zoom, keyboard pan, toggles, reset, alerts and health panel OK')
+    finally:
+        server.shutdown();server.server_close()
+if __name__=='__main__':run()
