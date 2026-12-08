@@ -12,6 +12,7 @@ from paper import PaperLedger
 from analysis_history import AnalysisHistory
 from llm_explain import explain
 from liquidations import LiquidationStream
+from auto_paper import AutoPaper
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 LIQ=LiquidationStream()
@@ -20,6 +21,7 @@ NEWS=None
 MEMES=None
 PAPER=None
 HISTORY=None
+AUTO=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 class Handler(BaseHTTPRequestHandler):
@@ -34,6 +36,12 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/meme-status':
                 result=MEMES.report() if MEMES else {'status':'not_started','candidates':[],'failures':[]}
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/evaluation':
+                result=HISTORY.statistics() if HISTORY else {'groups':[]}
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/auto-paper':
+                result=AUTO.report() if AUTO else {'enabled':False,'last':{'state':'not_started'}}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/analysis-history':
                 result=HISTORY.recent() if HISTORY else []
@@ -93,7 +101,14 @@ if __name__=='__main__':
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     LIVE.start();LIQ.start()
+    def auto_market():
+        result=market('auto',LIVE,NEWS,CAL)
+        if 'analysis' in result:
+            try:HISTORY.record(result)
+            except Exception:pass
+        return result
+    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1');AUTO.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:
-        LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        AUTO.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

@@ -33,6 +33,13 @@ class AnalysisHistory:
         with self.db() as db:
             db.row_factory=sqlite3.Row
             return [dict(r) for r in db.execute('SELECT id,mode,interval,close_ms,observed_ms,reference,assessment,bias,due_ms,outcome_price,outcome_pct FROM reports ORDER BY observed_ms DESC,id DESC LIMIT 100')]
+    def statistics(self):
+        from evaluation import summarize
+        with self.db() as db:
+            db.row_factory=sqlite3.Row
+            rows=[dict(r) for r in db.execute('SELECT id,mode,interval,observed_ms,due_ms,bias,outcome_pct,payload FROM reports ORDER BY observed_ms DESC,id DESC LIMIT 10000')]
+        for r in rows:r['analysis']=json.loads(r.pop('payload'))
+        return summarize(rows)
     def detail(self,id):
         with self.db() as db:
             r=db.execute('SELECT payload FROM reports WHERE id=?',(id,)).fetchone()
