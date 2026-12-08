@@ -23,6 +23,7 @@ from watchlist import Watchlist
 from depth_history import DepthHistory
 from watch_scanner import WatchScanner
 from watch_security import WatchSecurity
+from chain_transfers import TransferResearch
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -41,6 +42,7 @@ ETF=ETFCollector(get)
 REACTION=ReactionResearch(get)
 LAUNCH=LaunchResearch(get)
 MACRO=MacroContext(get,ROOT)
+TRANSFERS=TransferResearch(os.environ.get('BITCOIN_RADAR_ETH_RPC'))
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlsplit(self.path)
@@ -51,6 +53,9 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.dumps(MARKET_CACHE.stats(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/depth-history':
                 q=parse_qs(url.query);result=DEPTH_HISTORY.report(int(q.get('minutes',['30'])[0])) if DEPTH_HISTORY else {'status':'empty','samples':[]}
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/chain-transfers':
+                q=parse_qs(url.query);result=TRANSFERS.report(q.get('chain',[''])[0],q.get('address',[''])[0])
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/watchlist':
                 result=WATCH.report(MEMES) if WATCH else {'items':[],'scope':'not started'}
