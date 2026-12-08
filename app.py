@@ -13,6 +13,7 @@ from analysis_history import AnalysisHistory
 from llm_explain import explain
 from liquidations import LiquidationStream
 from auto_paper import AutoPaper
+from paper_limits import Limits
 from etf import ETFCollector
 from news_reaction import ReactionResearch
 from launch_research import LaunchResearch
@@ -153,7 +154,7 @@ if __name__=='__main__':
             try:HISTORY.record(result)
             except Exception:pass
         return result
-    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1');AUTO.start()
+    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1',limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'));AUTO.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:

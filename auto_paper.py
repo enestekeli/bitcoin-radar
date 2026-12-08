@@ -28,7 +28,7 @@ class AutoPaper:
         except ValueError:return dict(state='skip',reason='fresh quote unavailable')
         reason=None;now=self.clock()
         if plan:
-            if float(bid)<=plan['stop']:reason='sampled ATR stop'
+            if float(bid)<=plan['stop']:reason='sampled trailing stop' if plan.get('trailing_active') else 'sampled ATR stop'
             elif float(bid)>=plan['target']:reason='sampled ATR target'
             elif m and fresh_analysis(m,now):
                 frames=[m.get('selected') or {}]+m.get('frames',[])
@@ -41,7 +41,11 @@ class AutoPaper:
             if basis>0 and pnl/basis<=-.02:reason='legacy simulated loss threshold'
             elif basis>0 and pnl/basis>=.04:reason='legacy simulated gain threshold'
             elif m and fresh_analysis(m,now) and m['analysis'].get('technical_bias')=='bearish' and m['analysis'].get('assessment')!='insufficient_data':reason='legacy technical direction changed'
-        if not reason:return dict(state='hold',reason='existing virtual position',legacy=plan is None)
+        if not reason:
+            if plan and plan.get('trailing_enabled') and not self.stop_event.is_set():
+                updated=self.ledger.advance_trailing(plan['entry_id'],live)
+                if updated and updated.get('trailing_active'):return dict(state='hold',reason='sampled trailing stop active',stop=updated['stop'])
+            return dict(state='hold',reason='existing virtual position',legacy=plan is None)
         buy_id=plan['entry_id'] if plan else self.ledger.latest_buy_id()
         if not buy_id:return dict(state='skip',reason='unknown entry identity')
         if self.stop_event.is_set():return dict(state='skip',reason='stopping')
@@ -77,6 +81,8 @@ class AutoPaper:
             interval=f['interval'];close=f['last_close_ms'];id='auto_buy_'+interval+'_'+str(close)
             if self.ledger.has_fill(id):return dict(state='skip',reason='candle already processed')
             plan=dict(strategy=strategy,interval=interval,signal_close_ms=close,regime=signal['regime'],stop=price-distance,target=price+distance*self.limits.reward_multiple,entry_price=price,modeled_risk=amount*(1-(price-distance)*(1-float(SLIP))*(1-float(FEE))/(price*(1+float(FEE)))))
+            if self.limits.trailing:
+                plan.update(trailing_enabled=True,trailing_active=False,initial_stop=plan['stop'],trailing_distance=distance,peak_bid=float(bid))
             if self.stop_event.is_set():return dict(state='skip',reason='stopping')
             fill=self.ledger.place('buy',amount,id,live,plan=plan,limits=self.limits)
             return dict(state='virtual_fill',side='buy',reason='adaptive virtual entry',strategy=strategy,fill=fill)
@@ -111,4 +117,4 @@ class AutoPaper:
         return dict(enabled=self.enabled,last=last,monitor=monitor,account=account,limits=self.limits.public(),
                     limit_status=self.ledger.limit_status(account['equity'],self.limits),
                     performance=self.ledger.strategy_performance(),
-                    scope='Isolated virtual spot account; adaptive policy under strict low-risk bullish gates, including possible exclusion of ranging mean reversion. ATR stop/target fixed at entry, monitored every 2 seconds while enabled; stale quotes prevent fills. Modeled losses may be exceeded by gaps. No real orders or validated strategy.')
+                    scope='Isolated virtual spot account; adaptive policy under strict low-risk bullish gates, including possible exclusion of ranging mean reversion. ATR stop/target set at entry, optional trailing stop activates after sampled +1R and never moves down, monitored every 2 seconds while enabled; stale quotes prevent fills. Modeled losses may be exceeded by gaps. No real orders or validated strategy.')

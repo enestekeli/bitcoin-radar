@@ -75,6 +75,28 @@ class PaperLedger:
                     db.execute('INSERT INTO closed_plans VALUES (?,?,?,?,?)',(request_id,row[0],float(pnl),self.clock(),exit_reason or 'manual'))
                     db.execute('DELETE FROM position_plan WHERE id=1')
             return dict(db.execute('SELECT * FROM fills WHERE id=?',(request_id,)).fetchone())
+    def advance_trailing(self,entry_id,live):
+        """Update only the same existing plan, from fresh executable bid samples."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT payload FROM position_plan WHERE id=1').fetchone()
+            if not row:return None
+            p=json.loads(row[0])
+            if p.get('entry_id')!=entry_id or p.get('trailing_enabled') is not True:return None
+            _,bid,bq,_,_=self.top(live)
+            qty=dec(db.execute('SELECT qty FROM account WHERE id=1').fetchone()[0])
+            if qty<=0 or qty>bq:return None
+            b=float(bid)
+            # Do not change stop after its trigger or the fixed target is observed.
+            if b<=p['stop'] or b>=p['target']:return p
+            peak=max(p['peak_bid'],b)
+            distance=p['trailing_distance']
+            active=p['trailing_active'] or peak>=p['entry_price']+distance
+            stop=max(p['stop'],peak-distance) if active else p['stop']
+            if peak!=p['peak_bid'] or active!=p['trailing_active'] or stop!=p['stop']:
+                p.update(peak_bid=peak,trailing_active=active,stop=stop)
+                db.execute('UPDATE position_plan SET payload=? WHERE id=1',(json.dumps(p,allow_nan=False),))
+            return p
     def has_fill(self,id):
         with self.db() as db:return db.execute('SELECT 1 FROM fills WHERE id=?',(id,)).fetchone() is not None
     def latest_buy_id(self):

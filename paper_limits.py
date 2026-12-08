@@ -14,7 +14,9 @@ class Limits:
     max_entry_drift_bps:float=20.
     atr_stop:float=2.
     reward_multiple:float=2.
+    trailing:bool=False
     def __post_init__(self):
+        if type(self.trailing) is not bool:raise ValueError('invalid trailing flag')
         nums=(self.risk_fraction,self.max_allocation,self.max_drawdown,self.daily_loss,self.max_entry_drift_bps,self.atr_stop,self.reward_multiple)
         if not all(isfinite(x) for x in nums) or not (0<self.risk_fraction<=.02 and 0<self.max_allocation<=.25 and 0<self.max_drawdown<=.2 and 0<self.daily_loss<=.1 and 0<self.max_entry_drift_bps<=100 and 0<self.atr_stop<=10 and 0<self.reward_multiple<=10):raise ValueError('invalid simulation limits')
         if type(self.max_entries_per_day) is not int or not 1<=self.max_entries_per_day<=30 or type(self.cooldown_seconds) is not int or not 0<=self.cooldown_seconds<=86400:raise ValueError('invalid count limits')

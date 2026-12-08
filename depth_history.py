@@ -32,12 +32,13 @@ class DepthHistory:
         now=self.clock();slot=int(now)//STEP*STEP
         v=self.fetch();b=v.get('book') or {};heat=b.get('heatmap')
         received=b.get('received_ms',0);age=b.get('age_seconds',99)
+        # Retention applies even when coverage is absent or the stream is offline.
+        with closing(self.db()) as db,db:db.execute('DELETE FROM depth_samples WHERE slot<?',(slot-RETENTION,))
         if v.get('status')!='live' or b.get('type')!='WebSocket synchronized spot book' or b.get('band_covered') is not True or not heat or b.get('last_update_id') is None:return False
         if not 0<=now-received/1000<=2 or not 0<=age+now-received/1000<=2:return False
         payload=dict(heat,mid=b['mid'])
         with closing(self.db()) as db,db:
             r=db.execute('INSERT OR IGNORE INTO depth_samples VALUES (?,?,?,?)',(slot,received,str(b['last_update_id']),json.dumps(payload,allow_nan=False)))
-            db.execute('DELETE FROM depth_samples WHERE slot<?',(slot-RETENTION,))
             return r.rowcount==1
     def report(self,minutes=30):
         if type(minutes) is not int or not 5<=minutes<=60:raise ValueError('minutes 5–60')

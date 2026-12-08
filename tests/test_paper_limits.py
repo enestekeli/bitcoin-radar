@@ -76,3 +76,22 @@ class AdaptivePaperTests(unittest.TestCase):
         a=AutoPaper(self.path,lambda:{},self.live,clock=lambda:self.now)
         self.assertEqual(a.report()['limit_status']['peak'],11000)
         self.assertIn('drawdown',a.evaluate(self.market())['reason'])
+
+    def test_trailing_persists_and_never_retreats(self):
+        self.auto=AutoPaper(self.path,lambda:{},self.live,clock=lambda:self.now,limits=Limits(trailing=True))
+        self.auto.evaluate(self.market())
+        p=self.auto.report()['account']['position_plan']
+        self.assertFalse(p['trailing_active'])
+        self.bid=101.5;self.ask=101.51
+        self.auto.check_open()
+        p=self.auto.report()['account']['position_plan']
+        self.assertTrue(p['trailing_active']);self.assertAlmostEqual(p['stop'],100.5)
+        self.auto=AutoPaper(self.path,lambda:{},self.live,clock=lambda:self.now)
+        self.bid=101.2;self.ask=101.21;self.auto.check_open()
+        self.assertEqual(self.auto.report()['account']['position_plan']['stop'],p['stop'])
+        self.bid=100.4;self.ask=100.41
+        self.assertEqual(self.auto.check_open()['reason'],'sampled trailing stop')
+    def test_trailing_opt_in_only(self):
+        self.auto.evaluate(self.market())
+        self.bid=101.5;self.ask=101.51;self.auto.check_open()
+        self.assertFalse(self.auto.report()['account']['position_plan'].get('trailing_enabled',False))
