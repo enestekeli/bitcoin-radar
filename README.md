@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.7
+# Bitcoin Radar v0.8
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -34,3 +34,5 @@ Backtest v0.7: paginated closed BTCUSDT historical candles, strict coverage, EMA
 Period comparison uses identical UTC 4h-aligned start/end bounds across 5m, 15m, 30m, 1h and 4h, with independent 200-bar warmups and identical fixed configuration. Partial provider failures are visible. No automatic ranking or claim of future performance. Longer walk-forward windows may be needed for slower intervals; zero complete folds yields no metrics.
 
 Local manual paper trading: persistent virtual 10,000 USDT account, read-only live book pricing, 10 bps per-side fee and 5 bps slippage assumption, stale/insufficient best-level liquidity rejection, no short or leverage, idempotent simulated fills, and realized/unrealized PnL. No API key or execution API. Virtual account actions require local-origin JSON POST. This is not an automated paper strategy or a matching engine; fill assumptions are simplified.
+
+Fusion v0.8: deterministic evidence IDs, source-specific freshness checks, higher-timeframe, structure, order book and executed flow comparison, neutral news/funding context, caution/insufficient-data gates, selected timeframe rationale and Turkish report. The evidence is correlated; no probability, validated prediction or causal claim. No automatic orders. Existing risk remains authoritative; fusion is stricter about missing inputs.

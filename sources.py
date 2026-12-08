@@ -92,7 +92,10 @@ def market(mode,live=None,collector=None,calendar=None):
     if calendar_context and calendar_context['imminent']:
         risk['score']=min(100,risk['score']+20);risk['reasons'].append(dict(points=20,reason='Yakın ekonomik veri açıklaması'))
         if risk['level']!='incomplete':risk['level']='high' if risk['score']>=60 else 'medium' if risk['score']>=30 else 'low'
-    return dict(news_context=news_context,calendar=calendar_context,as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
+    result=dict(news_context=news_context,calendar=calendar_context,as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
+    from fusion import synthesize
+    result['analysis']=synthesize(result)
+    return result
 
 def meme_scan():
     profiles=get(DEX+'token-profiles/latest/v1')
