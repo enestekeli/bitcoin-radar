@@ -1,7 +1,7 @@
 import io,csv,zipfile,unittest,tempfile
 from datetime import date
 from pathlib import Path
-from quant_archive import ms,next_month,parse_month,aggregate_4h,checksum,digest,fetch_month,months
+from quant_archive import ms,next_month,parse_month,aggregate_4h,checksum,digest,fetch_month,months,recover_missing
 from quant_lab import protocol,groups,calendar_years
 def archive(month,broken=False,early_ms=0):
     t=ms(month);n=(ms(next_month(month))-t)//3600000;scale=1000 if month>=date(2025,1,1) else 1
@@ -42,3 +42,16 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(rows[1]['end']-rows[1]['source_end'],5637)
         self.assertEqual(rows[1]['end'],rows[1]['t']+3600000-1)
         with self.assertRaises(ValueError):parse_month(archive(d,early_ms=60001),d)
+
+    def test_missing_exact_official_recovery(self):
+        import json
+        d=date(2023,3,1);rows=parse_month(archive(d),d);missing=rows.pop(2)
+        def get(url,limit):
+            self.assertIn('startTime='+str(missing['t']),url)
+            return json.dumps([[missing['t'],100,102,99,101,10,missing['end'],1000,10,5,500,0]]).encode()
+        complete,manifest=recover_missing(rows,d,get)
+        self.assertEqual(complete[2],missing);self.assertEqual(len(manifest),1)
+        with self.assertRaisesRegex(ValueError,'missing hourly candle'):recover_missing(rows,d,lambda *a:b'[]')
+    def test_gap_not_accepted_without_recovery(self):
+        d=date(2023,3,1);rows=parse_month(archive(d),d);rows.pop(2)
+        with self.assertRaises(ValueError):recover_missing(rows,d,lambda *a:b'[]')
