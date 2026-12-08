@@ -3,6 +3,7 @@ import json, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
+from volume_profile import profile
 
 URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade'
 
@@ -36,6 +37,10 @@ class LiveMarket:
                         type='WebSocket synchronized spot book',received_ms=int(time.time()*1000))
         except ResyncRequired:book=None
         flow=self.flow.metrics()
+        if flow:
+            try:flow['profile']=profile([e for e in self.flow.events if e[0]<=self.flow.clock()])
+            except ValueError:flow['profile']=None
+            flow['profile_complete']=flow['windows']['300']['complete']
         with self.lock:
             self.cached_book=book; self.cached_flow=flow; self.published_at=time.monotonic()
             self.status='live' if book else 'warming_up'; self.error=None
