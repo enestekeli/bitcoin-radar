@@ -17,6 +17,9 @@ class WallTests(unittest.TestCase):
         self.w.update(self.b,self.a,True);self.now+=3
         self.b[D(9951)]=D(1)
         self.assertFalse(self.w.update(self.b,self.a,True)['disappearances'])
+    def test_balanced_buckets_not_walls(self):
+        bids={D(9999):D(20),D(9951):D(20)}
+        self.assertFalse(self.w.update(bids,self.a,True)['walls'])
     def test_uncovered(self):
         self.assertFalse(self.w.update(self.b,self.a,False)['available'])
     def test_duration(self):

@@ -28,8 +28,10 @@ class WallTracker:
                 k=int(p//self.bucket); start=k*self.bucket; end=start+self.bucket
                 if start<low or end>high or (side=='bid' and end>mid) or (side=='ask' and start<mid):continue
                 sums[k]=sums.get(k,Decimal(0))+p*q
-            threshold=max(self.minimum,median(sums.values())*4) if sums else self.minimum
+            # Compare each bucket with other visible buckets, never itself.
             for k,q in sums.items():
+                peers=[v for j,v in sums.items() if j!=k]
+                threshold=max(self.minimum,median(peers)*4) if peers else self.minimum
                 key=(side,k);visible[key]=q
                 if q>=threshold:
                     old=self.previous.get(key)
