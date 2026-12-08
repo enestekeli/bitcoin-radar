@@ -49,9 +49,20 @@ class ArchiveTests(unittest.TestCase):
         def get(url,limit):
             self.assertIn('startTime='+str(missing['t']),url)
             return json.dumps([[missing['t'],100,102,99,101,10,missing['end'],1000,10,5,500,0]]).encode()
-        complete,manifest=recover_missing(rows,d,get)
+        complete,manifest,outages=recover_missing(rows,d,get)
         self.assertEqual(complete[2],missing);self.assertEqual(len(manifest),1)
         with self.assertRaisesRegex(ValueError,'missing hourly candle'):recover_missing(rows,d,lambda *a:b'[]')
     def test_gap_not_accepted_without_recovery(self):
         d=date(2023,3,1);rows=parse_month(archive(d),d);rows.pop(2)
         with self.assertRaises(ValueError):recover_missing(rows,d,lambda *a:b'[]')
+
+    def test_documented_halt_no_fabricated_hour(self):
+        from quant_archive import OUTAGE_MISSING,OUTAGE_PARTIAL
+        d=date(2023,3,1);rows=parse_month(archive(d),d)
+        rows=[r for r in rows if r['t']!=OUTAGE_MISSING]
+        for r in rows:
+            if r['t']==OUTAGE_PARTIAL:r['disrupted']=True
+        kept,recovered,outages=recover_missing(rows,d,lambda *a:b'[]')
+        self.assertEqual(kept,rows);self.assertFalse(recovered);self.assertEqual(len(outages),1)
+        group=next(r for r in aggregate_4h(kept) if r['t']==OUTAGE_PARTIAL)
+        self.assertEqual(len(group['execution_bars']),3);self.assertTrue(group['disrupted'])

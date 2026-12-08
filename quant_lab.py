@@ -37,7 +37,10 @@ def run(root,loader=fetch_month):
     dates=list(months(start,end))
     with ThreadPoolExecutor(max_workers=3) as ex:data=list(ex.map(lambda m:loader(m,root/'archives'),dates))
     rows=[r for chunk,_ in data for r in chunk];manifest=[m for _,m in data]
-    if len(rows)!=(ms(end)-ms(start))//3600000 or any(r['t']!=ms(start)+i*3600000 for i,r in enumerate(rows)):raise ValueError('development coverage mismatch')
+    from quant_archive import OUTAGE_MISSING
+    expected=set(range(ms(start),ms(end),3600000));actual=[r['t'] for r in rows]
+    if actual!=sorted(set(actual)) or set(actual)-expected or expected-set(actual)-{OUTAGE_MISSING}:raise ValueError('development coverage mismatch')
+    if expected-set(actual) and not any(x.get('outages') for x in manifest):raise ValueError('missing outage provenance')
     from engine import INTERVALS
     results=[]
     for interval in p['intervals']:
@@ -49,7 +52,7 @@ def run(root,loader=fetch_month):
                 trial=dict(run_id=run_id,protocol_hash=phash,interval=interval,strategy=strategy,filter_multiple=multiple)
                 trial_log(ledger,dict(trial,event='started',epoch=time.time()))
                 try:
-                    r=replay(series,interval,config,start=begin)
+                    r=replay(series,interval,config,start=begin,allow_outage=True)
                     m=r['metrics']
                     result=dict(trial,metrics=m,calendar_year_return_pct=calendar_years(r['equity'],config.initial_cash),entry_regimes=groups(r['trades']),regime_bar_counts=r['regime_counts'])
                     results.append(result);trial_log(ledger,dict(trial,event='completed',metrics=m))
@@ -57,7 +60,7 @@ def run(root,loader=fetch_month):
                 except Exception as e:
                     trial_log(ledger,dict(trial,event='failed',error=type(e).__name__));raise
     report=dict(run_id=run_id,protocol=p,protocol_sha256=phash,archive_manifest=manifest,results=results,attempted_trials=len(results),
-                historical_bars=len(rows),status='development_only',holdout_read=False,
+                historical_bars=len(rows),missing_hourly_opens=sorted(expected-set(actual)),data_policy='documented-halt-v1; no new signals for 200 completed bars after disruption; existing positions carried; 4h disrupted group uses observed hourly protective checks',status='development_only',holdout_read=False,
                 caveat='In-sample baseline only, no proven edge. Entry regimes use causal existing regime labels; year returns are marked equity, not independent trials. Prior experiments outside this log are unknown; no deflated Sharpe or significance claim.')
     path=root/('development-'+run_id+'.json');path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf-8')
     print('Report:',path,flush=True);return report

@@ -29,11 +29,14 @@ class Config:
         if not all(isfinite(x) for x in (self.atr_stop,self.reward_multiple,self.fee_bps,self.slippage_bps,self.allocation,self.initial_cash)):raise ValueError('nonfinite config')
         if not .1<=self.atr_stop<=20 or not .1<=self.reward_multiple<=20 or not 0<=self.fee_bps<=100 or not 0<=self.slippage_bps<=100 or not 0<self.allocation<=1 or self.initial_cash<=0:raise ValueError('invalid configuration')
 
-def validate_rows(rows,interval):
+def validate_rows(rows,interval,allow_outage=False):
     step=INTERVALS[interval]*1000
     for i,r in enumerate(rows):
         if not all(isfinite(r[k]) for k in ('o','h','l','c')) or not 0<r['l']<=min(r['o'],r['c'])<=max(r['o'],r['c'])<=r['h']:raise ValueError('invalid OHLC')
-        if r['end']!=r['t']+step-1 or (i and r['t']!=rows[i-1]['t']+step):raise ValueError('invalid bar sequence')
+        gap=i and r['t']!=rows[i-1]['t']+step
+        if gap and not (allow_outage and interval=='1h' and rows[i-1]['t']==1679659200000 and r['t']==1679666400000):raise ValueError('invalid bar sequence')
+        if r['end']!=r['t']+step-1:raise ValueError('invalid bar duration')
+        if r.get('disrupted') and not (allow_outage and r['t']==1679659200000):raise ValueError('unexpected disruption')
 
 def indicators(rows,config):
     c=[r['c'] for r in rows]
@@ -60,15 +63,15 @@ def evaluate_metrics(equity,trades,initial):
                 profit_factor=sum(wins)/sum(losses) if losses else None,profit_factor_undefined=not losses,
                 sharpe=sharpe,sortino=sortino,daily_return_count=len(returns),fees=sum(t['fees'] for t in trades))
 
-def replay(rows,interval,config=Config(),start=200,end=None):
-    config.validate();validate_rows(rows,interval)
+def replay(rows,interval,config=Config(),start=200,end=None,allow_outage=False):
+    config.validate();validate_rows(rows,interval,allow_outage)
     end=len(rows) if end is None else end
     if not max(config.slow,41)<=start<end<=len(rows):raise ValueError('insufficient replay/warmup data')
     fast,slow,atr=indicators(rows[:end],config)
     rs=rsi([r['c'] for r in rows[:end]])
     regime_counts={};strategy_counts={}
     fee=config.fee_bps/10000;slip=config.slippage_bps/10000
-    cash=config.initial_cash;pos=None;trades=[];equity=[];cost_rejections=0;entry_candidates=0
+    cash=config.initial_cash;pos=None;trades=[];equity=[];cost_rejections=0;entry_candidates=0;outage_blocks=0;fresh_streak=200
     def exit_trade(raw,t,reason):
         nonlocal cash,pos
         price=raw*(1-slip);gross=pos['qty']*price;exit_fee=gross*fee;cash+=gross-exit_fee
@@ -80,8 +83,14 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         decision=policy(rows,i-1,fast,slow,atr,rs,config.strategy)
         regime_counts[decision['regime']]=regime_counts.get(decision['regime'],0)+1
         strategy_counts[decision['strategy']]=strategy_counts.get(decision['strategy'],0)+1
-        up=decision['entry']
-        down=policy(rows,i-1,fast,slow,atr,rs,pos['strategy'])['exit'] if pos else False
+        # At the next observed open we know whether the previous bar was incomplete.
+        # No new signal from interrupted/stale bars; rewarm on 200 complete observed bars.
+        if prev.get('disrupted') or row['t']!=prev['end']+1:fresh_streak=0
+        else:fresh_streak=min(200,fresh_streak+1)
+        signal_ready=fresh_streak>=200
+        if not signal_ready:outage_blocks+=1
+        up=signal_ready and decision['entry']
+        down=signal_ready and policy(rows,i-1,fast,slow,atr,rs,pos['strategy'])['exit'] if pos else False
         had_position=pos is not None
         if pos:
             if row['o']<=pos['stop']:exit_trade(row['o'],row['t'],'gap_trailing_stop' if pos['trailing_active'] else 'gap_stop')
@@ -99,15 +108,19 @@ def replay(rows,interval,config=Config(),start=200,end=None):
                     qty=budget/(price*(1+fee));entry_fee=qty*price*fee
                     modeled_risk=budget-qty*(price-distance)*(1-slip)*(1-fee)
                     cash-=budget;pos=dict(t=row['t'],signal_t=prev['end'],price=price,qty=qty,fee=entry_fee,cost=budget,stop=price-distance,target=price+distance*config.reward_multiple,strategy=decision['strategy'],regime=decision['regime'],modeled_stop_risk=modeled_risk,initial_stop=price-distance,distance=distance,peak=price,trailing_active=False)
-        if pos:
-            # OHLC cannot resolve intrabar ordering: stop wins when both are touched.
-            if row['l']<=pos['stop']:
-                reason='stop_ambiguous' if row['h']>=pos['target'] else 'trailing_stop' if pos['trailing_active'] else 'stop'
-                exit_trade(pos['stop'],row['t'],reason)
-            elif row['h']>=pos['target']:exit_trade(pos['target'],row['t'],'target')
+        # Disrupted 4h groups execute protective checks on actual observed hourly bars,
+        # never across the missing hour. The first resumed open can gap through a stop.
+        for sub in row.get('execution_bars',[row]):
+            if not pos:break
+            if sub['o']<=pos['stop']:exit_trade(sub['o'],sub['t'],'gap_trailing_stop' if pos['trailing_active'] else 'gap_stop')
+            elif sub['o']>=pos['target']:exit_trade(pos['target'],sub['t'],'gap_target_conservative')
+            elif sub['l']<=pos['stop']:
+                reason='stop_ambiguous' if sub['h']>=pos['target'] else 'trailing_stop' if pos['trailing_active'] else 'stop'
+                exit_trade(pos['stop'],sub['t'],reason)
+            elif sub['h']>=pos['target']:exit_trade(pos['target'],sub['t'],'target')
         # Only a completed bar's CLOSE can ratchet the stop for the next bar.
         # Never use a bar's high to retroactively trigger a new stop on its low.
-        if pos and config.trailing:
+        if pos and config.trailing and not row.get('disrupted'):
             pos['peak']=max(pos['peak'],row['c'])
             if pos['peak']>=pos['price']+pos['distance']:
                 pos['trailing_active']=True
@@ -117,7 +130,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         equity.append(dict(t=row['end'],equity=marked))
     metrics=evaluate_metrics(equity,trades,config.initial_cash)
     first=rows[start]['o']*(1+slip);last=rows[end-1]['c']*(1-slip)
-    metrics['entry_candidates']=entry_candidates;metrics['cost_rejections']=cost_rejections
+    metrics['entry_candidates']=entry_candidates;metrics['cost_rejections']=cost_rejections;metrics['outage_blocked_bars']=outage_blocks
     metrics['expectancy_usdt']=mean([t['pnl'] for t in trades]) if trades else None
     multiples=[t['pnl']/t['modeled_stop_risk'] for t in trades if t['modeled_stop_risk']>0]
     metrics['mean_r']=mean(multiples) if multiples else None

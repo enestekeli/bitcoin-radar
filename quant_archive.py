@@ -6,6 +6,10 @@ from urllib.request import urlopen
 from urllib.parse import urlencode
 from engine import parse_klines,INTERVALS
 BASE='https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/'
+# Documented exchange interruption, not a general missing-data tolerance.
+OUTAGE_PARTIAL=1679659200000
+OUTAGE_MISSING=1679662800000
+OUTAGE_SOURCE='https://www.binance.com/en/support/announcement/detail/813a31506e9f478ea8c1058b425df87a'
 def ms(day):return int(datetime.combine(day,datetime.min.time(),tzinfo=timezone.utc).timestamp()*1000)
 def next_month(d):return date(d.year+(d.month==12),d.month%12+1,1)
 def months(start,end):
@@ -39,30 +43,35 @@ def parse_month(raw,month,allow_missing=False):
             t//=1000;e//=1000
         expected=t if allow_missing else start+i*step
         scheduled=expected+step-1
-        if not start<=t<end or t%step or (previous is not None and t<=previous) or t!=expected or not 0<=scheduled-e<=60000:raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{scheduled}')
+        if not start<=t<end or t%step or (previous is not None and t<=previous) or t!=expected or not (0<=scheduled-e<=60000 or (t==OUTAGE_PARTIAL and t<=e<scheduled)):raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{scheduled}')
         previous=t
         # Some source candles end slightly early. Preserve source close, but never
         # expose their signal earlier than the scheduled UTC hour boundary.
         source_ends.append(e);row[0]=t;row[6]=scheduled;normalized.append(row)
     rows=parse_klines(normalized,now=end)
-    for r,e in zip(rows,source_ends):r['source_end']=e
+    for r,e in zip(rows,source_ends):
+        r['source_end']=e
+        if r['t']==OUTAGE_PARTIAL and r['end']-e>60000:r['disrupted']=True
     return rows
 def recover_missing(rows,month,get):
     step=3600000;start=ms(month);end=ms(next_month(month));indexed={r['t']:r for r in rows}
     missing=sorted(set(range(start,end,step))-indexed.keys())
     if len(missing)>8:raise ValueError(f'{month}: too many missing hourly candles ({len(missing)})')
-    recovered=[]
+    recovered=[];outages=[]
     for t in missing:
         url='https://data-api.binance.vision/api/v3/klines?'+urlencode(dict(symbol='BTCUSDT',interval='1h',startTime=t,endTime=t+step-1,limit=1))
         try:
             raw=get(url,32768);items=json.loads(raw)
+            if t==OUTAGE_MISSING and items==[]:
+                outages.append(dict(open_ms=t,source=OUTAGE_SOURCE,rest_response_sha256=digest(raw),status='documented_exchange_halt_no_candle'));continue
             if not isinstance(items,list) or len(items)!=1 or int(items[0][0])!=t or int(items[0][6])!=t+step-1:raise ValueError('no exact official REST candle')
             parsed=parse_klines(items,now=t+step)
             if len(parsed)!=1:raise ValueError('invalid recovered candle')
             r=parsed[0];r['source_end']=r['end'];indexed[t]=r
             recovered.append(dict(open_ms=t,source='Binance public spot REST',response_sha256=digest(raw)))
         except Exception as e:raise ValueError(f'{month}: missing hourly candle at {datetime.fromtimestamp(t/1000,timezone.utc).isoformat()}; official REST recovery failed ({type(e).__name__}: {e})') from e
-    return [indexed[t] for t in range(start,end,step)],recovered
+    # Leave missing hours absent. No fabricated prices, volumes or fills.
+    return [indexed[t] for t in sorted(indexed)],recovered,outages
 
 def fetch_month(month,root,get=read):
     name='BTCUSDT-1h-'+month.strftime('%Y-%m')+'.zip';root=Path(root);root.mkdir(parents=True,exist_ok=True)
@@ -77,13 +86,20 @@ def fetch_month(month,root,get=read):
         parse_month(raw,month,allow_missing=True)
         for dest,payload in ((p,raw),(side,c)):
             tmp=dest.with_suffix(dest.suffix+'.tmp');tmp.write_bytes(payload);tmp.replace(dest)
-    rows=parse_month(raw,month,allow_missing=True);rows,recovered=recover_missing(rows,month,get);early=[r['end']-r['source_end'] for r in rows]
-    return rows,dict(month=month.isoformat(),file=name,sha256=expected,early_close_count=sum(x>0 for x in early),max_early_ms=max(early,default=0),rest_recovered=recovered)
+    rows=parse_month(raw,month,allow_missing=True);rows,recovered,outages=recover_missing(rows,month,get);early=[r['end']-r['source_end'] for r in rows]
+    return rows,dict(month=month.isoformat(),file=name,sha256=expected,early_close_count=sum(x>0 for x in early),max_early_ms=max(early,default=0),rest_recovered=recovered,outages=outages)
 def aggregate_4h(rows):
-    if len(rows)%4:raise ValueError('incomplete 4h aggregation')
+    from collections import defaultdict
+    groups=defaultdict(list)
+    for r in rows:groups[r['t']//14400000*14400000].append(r)
     out=[]
-    for i in range(0,len(rows),4):
-        x=rows[i:i+4];t=x[0]['t']
-        if t%14400000 or any(r['t']!=t+j*3600000 or r['end']!=t+(j+1)*3600000-1 for j,r in enumerate(x)):raise ValueError('unaligned 4h group')
-        out.append(dict(t=t,end=x[-1]['end'],o=x[0]['o'],h=max(r['h'] for r in x),l=min(r['l'] for r in x),c=x[-1]['c'],v=sum(r['v'] for r in x),q=sum(r['q'] for r in x),b=sum(r['b'] for r in x)))
+    for t,x in sorted(groups.items()):
+        expected=list(range(t,t+14400000,3600000))
+        actual=[r['t'] for r in x]
+        missing=set(expected)-set(actual)
+        if actual!=sorted(set(actual)) or actual[0]!=t or missing-{OUTAGE_MISSING} or any(r['end']!=r['t']+3600000-1 for r in x):raise ValueError('unaligned 4h group')
+        interrupted=bool(missing or any(r.get('disrupted') for r in x))
+        r=dict(t=t,end=t+14400000-1,o=x[0]['o'],h=max(r['h'] for r in x),l=min(r['l'] for r in x),c=x[-1]['c'],v=sum(r['v'] for r in x),q=sum(r['q'] for r in x),b=sum(r['b'] for r in x))
+        if interrupted:r.update(disrupted=True,execution_bars=x)
+        out.append(r)
     return out
