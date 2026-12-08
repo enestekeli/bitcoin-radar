@@ -25,6 +25,7 @@ from watch_scanner import WatchScanner
 from watch_security import WatchSecurity
 from chain_transfers import TransferResearch
 from system_log import configure as configure_log,event as log_event
+from alerts import AlertStore,AlertWorker,Telegram
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -37,6 +38,7 @@ HISTORY=None
 AUTO=None
 WATCH=None
 DEPTH_HISTORY=None
+ALERTS=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
@@ -50,6 +52,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/alerts':
+                result=ALERTS.report() if ALERTS else {'items':[],'telegram_enabled':False,'counts':{}}
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/cache-stats':
                 data=json.dumps(MARKET_CACHE.stats(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/depth-history':
@@ -161,8 +166,14 @@ if __name__=='__main__':
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     WATCH=Watchlist(ROOT/'watchlist.sqlite3')
-    WATCH_SCANNER=WatchScanner(WATCH,get);WATCH_SCANNER.start()
-    WATCH_SECURITY=WatchSecurity(WATCH,get);WATCH_SECURITY.start()
+    telegram=None
+    if os.environ.get('BITCOIN_RADAR_TELEGRAM')=='1':
+        try:telegram=Telegram(os.environ.get('BITCOIN_RADAR_TELEGRAM_TOKEN'),os.environ.get('BITCOIN_RADAR_TELEGRAM_CHAT'))
+        except ValueError:log_event('telegram','invalid_configuration','ValueError')
+    ALERTS=AlertStore(ROOT/'alerts.sqlite3',telegram=telegram)
+    ALERT_WORKER=AlertWorker(ALERTS);ALERT_WORKER.start()
+    WATCH_SCANNER=WatchScanner(WATCH,get,alerts=ALERTS);WATCH_SCANNER.start()
+    WATCH_SECURITY=WatchSecurity(WATCH,get,alerts=ALERTS);WATCH_SECURITY.start()
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     def auto_market():
@@ -177,4 +188,4 @@ if __name__=='__main__':
     except KeyboardInterrupt:pass
     finally:
         log_event('app','stopping')
-        AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

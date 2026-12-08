@@ -13,9 +13,9 @@ def changes(old,new):
                 holder_changes=compare(old.get('holders'),new.get('holders',{})),
                 scope='Reported flag changes only; missing flags do not prove risks were resolved.')
 class WatchSecurity:
-    def __init__(self,watch,get,clock=time.time,batch=3,period=60):
+    def __init__(self,watch,get,clock=time.time,batch=3,period=60,alerts=None):
         if type(batch) is not int or not 1<=batch<=3 or period<60:raise ValueError('invalid security budget')
-        self.watch=watch;self.get=get;self.clock=clock;self.batch=batch;self.period=period
+        self.alerts=alerts;self.watch=watch;self.get=get;self.clock=clock;self.batch=batch;self.period=period
         self.lock=threading.Lock();self.stop_event=threading.Event();self.thread=None;self.error=None
     def scan(self):
         with self.lock:
@@ -31,7 +31,7 @@ class WatchSecurity:
             with ThreadPoolExecutor(max_workers=2) as ex:
                 jobs={ex.submit(fetch,c,t):(c,t,added) for c,t,added in rows}
                 for f in as_completed(jobs):
-                    c,t,added=jobs[f];status,r=f.result();stamp=self.clock()
+                    c,t,added=jobs[f];status,r=f.result();stamp=self.clock();new_flags=[]
                     with closing(self.watch.db()) as db,db:
                         db.execute('BEGIN IMMEDIATE')
                         if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=? AND added=?',(c,t,added)).fetchone():continue
@@ -40,9 +40,13 @@ class WatchSecurity:
                             continue
                         prior=db.execute('SELECT payload FROM watch_security WHERE chain=? AND token=?',(c,t)).fetchone()
                         delta=changes(json.loads(prior[0]) if prior and prior[0] else None,r)
+                        new_flags=delta['new_flags'] if delta else [f['code'] for f in r['flags']] if r['status']=='critical_flags' else []
                         payload=json.dumps(r,allow_nan=False)
                         db.execute('INSERT OR REPLACE INTO watch_security VALUES (?,?,?,?,?,?,?)',(c,t,stamp,status,stamp,payload,json.dumps(delta,allow_nan=False)))
                         db.execute('INSERT OR REPLACE INTO watch_security_samples VALUES (?,?,?,?)',(c,t,int(stamp),payload))
+                    if new_flags and self.alerts:
+                        try:self.alerts.emit('security_flags',c+'|'+t+'|'+str(int(stamp)),c+' '+t+': yeni bildirilen risk bayraklari: '+', '.join(new_flags)+'. Saglayici gozlemi, bagimsiz denetim degil.')
+                        except Exception as e:log_event('alerts','security_record_failed',type(e).__name__)
             with closing(self.watch.db()) as db,db:
                 db.execute('DELETE FROM watch_security_samples WHERE observed<?',(now-7*86400,))
             return len(rows)

@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor,as_completed
 from launch_research import BASE,pair_candidate
 import threading,time,json
 class WatchScanner:
-    def __init__(self,watch,get,clock=time.time,batch=10,period=60):
+    def __init__(self,watch,get,clock=time.time,batch=10,period=60,alerts=None):
         if not 1<=batch<=10 or period<30:raise ValueError('invalid watch poll budget')
-        self.watch=watch;self.get=get;self.clock=clock;self.batch=batch;self.period=period
+        self.alerts=alerts;self.watch=watch;self.get=get;self.clock=clock;self.batch=batch;self.period=period
         self.stop_event=threading.Event();self.thread=None;self.lock=threading.Lock();self.error=None
         with closing(watch.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS watch_observations (chain TEXT NOT NULL,token TEXT NOT NULL,attempt REAL NOT NULL,status TEXT NOT NULL,observed REAL,payload TEXT,PRIMARY KEY(chain,token))')
@@ -28,16 +28,23 @@ class WatchScanner:
             with ThreadPoolExecutor(max_workers=3) as pool:
                 fs={pool.submit(fetch,c,t):(c,t) for c,t in rows}
                 for f in as_completed(fs):
-                    c,t=fs[f];status,p=f.result();stamp=self.clock()
+                    c,t=fs[f];status,p=f.result();stamp=self.clock();alert=None
                     with closing(self.watch.db()) as db,db:
                         db.execute('BEGIN IMMEDIATE')
                         if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=?',(c,t)).fetchone():continue
                         if p is None:
                             db.execute('INSERT INTO watch_observations VALUES (?,?,?,?,NULL,NULL) ON CONFLICT(chain,token) DO UPDATE SET attempt=excluded.attempt,status=excluded.status',(c,t,stamp,status))
                         else:
+                            old=db.execute('SELECT observed,payload FROM watch_observations WHERE chain=? AND token=?',(c,t)).fetchone()
+                            if self.alerts and old and old[1] and 0<=stamp-old[0]<=1800:
+                                from alerts import liquidity_event
+                                alert=liquidity_event(c,t,json.loads(old[1]),p,self.clock(),stamp)
                             payload=json.dumps(p,allow_nan=False)
                             db.execute('INSERT OR REPLACE INTO watch_observations VALUES (?,?,?,?,?,?)',(c,t,stamp,status,stamp,payload))
                             db.execute('INSERT OR REPLACE INTO watch_samples VALUES (?,?,?,?,?)',(c,t,p['pool'],int(stamp),payload))
+                    if alert:
+                        try:self.alerts.emit(alert[0],c+'|'+t+'|'+str(int(stamp)),alert[1])
+                        except Exception as e:log_event('alerts','liquidity_record_failed',type(e).__name__)
             with closing(self.watch.db()) as db,db:
                 db.execute('DELETE FROM watch_samples WHERE observed<?',(now-7*86400,))
             return len(rows)
