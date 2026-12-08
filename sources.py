@@ -39,9 +39,10 @@ def rss(name,url):
         out.append(dict(source=name,title=title,link=link,published=dt.isoformat(),age_hours=age,priority=priority,category=tag,possible_impact=impact,horizon='short' if age<=24 else 'long_context',event_time=None,verification='headline_only'))
     return out
 
-def market(mode):
+def market(mode,live=None):
     if mode not in MODES:raise ValueError('invalid mode')
-    frames=[]; news=[]; missing=[]; book=None; source_status={}
+    frames=[]; news=[]; missing=[]; book=None; futures_context=None; source_status={}
+    from derivatives import fetch as fetch_futures
     def frame(i):return analyze(parse_klines(get(BINANCE+'klines',{'symbol':'BTCUSDT','interval':i,'limit':251})),i)
     def depth():
         d=depth_metrics(get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':500}))
@@ -50,6 +51,7 @@ def market(mode):
     with ThreadPoolExecutor(max_workers=8) as ex:
         futures={ex.submit(frame,i):('frame',i) for i in MODES[mode]}
         futures[ex.submit(depth)]=('book','depth')
+        futures[ex.submit(fetch_futures,get)]=('futures','derivatives')
         for name,url in FEEDS.items():futures[ex.submit(rss,name,url)]=('news',name)
         for f in as_completed(futures):
             kind,name=futures[f]
@@ -57,6 +59,7 @@ def market(mode):
                 value=f.result();source_status[name]='ok'
                 if kind=='frame':frames.append(value)
                 elif kind=='book':book=value
+                elif kind=='futures':futures_context=value
                 else:news.extend(value)
             except Exception as e:missing.append(name+': '+type(e).__name__);source_status[name]='unavailable'
     if not frames:return dict(error='Mum verisine ulaşılamadı',missing=missing)
@@ -64,11 +67,19 @@ def market(mode):
     except ValueError as e:return dict(error=str(e),missing=missing)
     if book and int(time.time()*1000)-book['received_ms']>10000:
         missing.append('stale depth snapshot');book=None
+    live_data=live.report() if live else {'status':'disabled','book':None,'flow':None}
+    if live_data['book']:
+        book=live_data['book'];source_status['live_depth']='ok'
+    else:
+        missing.append('live depth '+live_data['status']);source_status['live_depth']='unavailable'
+    flow=live_data['flow']
+    if not flow or not flow['windows'].get('60',{}).get('complete'):
+        missing.append('60s trade flow incomplete')
     news.sort(key=lambda n:n['age_hours'])
     unique={}
     for n in news:unique.setdefault(n['title'].casefold().strip(),n)
     news=list(unique.values()); risk=risk_report(chosen,frames,book,news,missing)
-    return dict(as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status)
+    return dict(as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context)
 
 def meme_scan():
     profiles=get(DEX+'token-profiles/latest/v1')

@@ -1,0 +1,103 @@
+"""Read-only single-producer market stream with bounded bootstrap and reconnect."""
+import json, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from orderbook import OrderBook, ResyncRequired
+from tradeflow import TradeFlow, FlowGap
+
+URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade'
+
+class LiveMarket:
+    def __init__(self, snapshot, connector=None):
+        self.snapshot=snapshot; self.connector=connector
+        self.book=OrderBook(); self.flow=TradeFlow()
+        self.lock=threading.Lock(); self.stop_event=threading.Event()
+        self.thread=None; self.status='not_started'; self.error=None
+        self.cached_book=None; self.cached_flow=None; self.published_at=None
+
+    def start(self):
+        if self.thread and self.thread.is_alive():return
+        self.stop_event.clear()
+        self.thread=threading.Thread(target=self.run,daemon=True,name='market-stream'); self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:self.thread.join(timeout=15)
+
+    def invalidate(self,status,error=None):
+        with self.lock:
+            self.status=status; self.error=error
+            self.cached_book=None; self.cached_flow=None; self.published_at=None
+
+    def publish(self):
+        try:
+            book=self.book.metrics()
+            book.update(bids=[[float(p),float(self.book.bids[p])] for p in sorted(self.book.bids,reverse=True)[:20]],
+                        asks=[[float(p),float(self.book.asks[p])] for p in sorted(self.book.asks)[:20]],
+                        type='WebSocket synchronized spot book',received_ms=int(time.time()*1000))
+        except ResyncRequired:book=None
+        flow=self.flow.metrics()
+        with self.lock:
+            self.cached_book=book; self.cached_flow=flow; self.published_at=time.monotonic()
+            self.status='live' if book else 'warming_up'; self.error=None
+
+    def report(self):
+        with self.lock:
+            age=time.monotonic()-self.published_at if self.published_at is not None else float('inf')
+            book=self.cached_book if age<=2 else None
+            flow=self.cached_flow if age<=2 else None
+            if book and age+book['age_seconds']>2:book=None
+            if flow and age+flow['age_seconds']>5:flow=None
+            return dict(status='stale' if self.status=='live' and not book else self.status,
+                        book=book,flow=flow,error=self.error)
+
+    def session(self,connect):
+        self.book.reset(); self.flow.reset(); self.invalidate('connecting')
+        ws=connect(URL,timeout=5)
+        try:
+            self.invalidate('warming_up')
+            with ThreadPoolExecutor(max_workers=1) as ex:
+                future=ex.submit(self.snapshot); buffer=[]; loaded=False
+                started=time.monotonic(); last_publish=0
+                while not self.stop_event.is_set():
+                    if time.monotonic()-started>1800:raise ResyncRequired('scheduled snapshot refresh')
+                    if not loaded and future.done():
+                        self.book.load_snapshot(future.result())
+                        for e in buffer:self.book.apply(e)
+                        loaded=True; buffer.clear()
+                    if not loaded and time.monotonic()-started>15:raise ResyncRequired('snapshot timeout')
+                    raw=ws.recv()
+                    if not raw:raise ConnectionError('stream disconnected')
+                    packet=json.loads(raw); event=packet['data']
+                    if event.get('e')=='depthUpdate':
+                        if loaded:self.book.apply(event)
+                        else:
+                            buffer.append(event)
+                            if len(buffer)>2000:raise ResyncRequired('bootstrap buffer overflow')
+                    elif event.get('e')=='aggTrade':
+                        try:self.flow.apply(event)
+                        except FlowGap:pass
+                    now=time.monotonic()
+                    if now-last_publish>=.5:
+                        self.publish(); last_publish=now
+        finally:
+            ws.close()
+
+    def run(self):
+        try:
+            if self.connector:connect=self.connector
+            else:
+                from websocket import create_connection
+                connect=create_connection
+        except ImportError:
+            self.invalidate('dependency_missing','pip install -r requirements.txt');return
+        delay=1
+        while not self.stop_event.is_set():
+            start=time.monotonic()
+            try:self.session(connect)
+            except Exception as e:
+                self.invalidate('reconnecting',type(e).__name__)
+            if self.stop_event.is_set():break
+            if time.monotonic()-start>60:delay=1
+            if self.stop_event.wait(delay):break
+            delay=min(30,delay*2)
+        self.invalidate('stopped')

@@ -1,7 +1,8 @@
-# Bitcoin Radar v0.2
-Read-only BTCUSDT spot research prototype. Python 3.10+, standard library only. No API keys or orders.
+# Bitcoin Radar v0.3
+Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
+- python -m pip install -r requirements.txt
 - python -m unittest discover -s tests -v
 - python app.py
 - Open http://127.0.0.1:8766
@@ -13,3 +14,5 @@ Roadmap: synchronized WebSocket depth/trades, futures OI and funding, multi-exch
 Live provider connectivity is not verified. Risk and timeframe heuristics are uncalibrated. RSS summaries are headline rules, not article verification. Research only.
 
 Sources: https://github.com/binance/binance-spot-api-docs ; https://docs.dexscreener.com/api/reference ; https://www.federalreserve.gov/feeds/press_all.xml ; https://cointelegraph.com/rss
+
+Live v0.3: combined public spot depth/aggregate trade stream, buffered snapshot bootstrap, sequence checks, reconnect, periodic resnapshot, stale-data invalidation, rolling 15/60/300-second quote delta with warm-up flags, and public futures OI/funding/basis snapshots. Dashboard polls cached live state every two seconds. REST remains a labeled fallback; absent live depth or incomplete 60-second trade flow marks market risk incomplete. Live flow and futures are contextual data, not calibrated risk factors. No live connectivity test yet. Binance docs: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md

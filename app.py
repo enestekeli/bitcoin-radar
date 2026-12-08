@@ -2,7 +2,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 import json
-from sources import market,meme_scan
+from sources import market,meme_scan,get,BINANCE
+from live import LiveMarket
+LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 ROOT=Path(__file__).parent
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -10,12 +12,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/live':
+                data=json.dumps(LIVE.report(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):
-                result=market(parse_qs(url.query).get('mode',['auto'])[0]) if url.path=='/api/market' else meme_scan()
+                result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE) if url.path=='/api/market' else meme_scan()
                 code=503 if 'error' in result else 200; data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode(); content='application/json; charset=utf-8'
             else:code=404; data=b'Not found'; content='text/plain'
         except Exception as e:
             code=503; content='application/json'; data=json.dumps({'error':type(e).__name__}).encode()
         self.send_response(code); self.send_header('Content-Type',content); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
 if __name__=='__main__':
-    print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
+    LIVE.start()
+    try:
+        print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
+    finally:LIVE.stop()
