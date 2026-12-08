@@ -27,6 +27,7 @@ from chain_transfers import TransferResearch
 from system_log import configure as configure_log,event as log_event
 from alerts import AlertStore,AlertWorker,Telegram
 from risk_monitor import RiskMonitor
+from runtime_metrics import METRICS,measured
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -49,11 +50,18 @@ LAUNCH=LaunchResearch(get)
 MACRO=MacroContext(get,ROOT)
 TRANSFERS=TransferResearch(os.environ.get('BITCOIN_RADAR_ETH_RPC'))
 class Handler(BaseHTTPRequestHandler):
+    def send_response(self,code,message=None):
+        self._metric_status=code
+        super().send_response(code,message)
+    @measured
     def do_GET(self):
         url=urlsplit(self.path)
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/runtime':
+                result=METRICS.report();result['cache']=MARKET_CACHE.stats()
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/alerts':
                 result=ALERTS.report() if ALERTS else {'items':[],'telegram_enabled':False,'counts':{}}
                 result['btc_risk']=RISK_MONITOR.report() if RISK_MONITOR else None
@@ -138,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             log_event('http','get_failed',type(e).__name__)
             code=503; content='application/json'; data=json.dumps({'error':type(e).__name__}).encode()
         self.send_response(code); self.send_header('Content-Type',content); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+    @measured
     def do_POST(self):
         code=400;result={'error':'invalid request'}
         try:
