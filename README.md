@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.12
+# Bitcoin Radar v0.13
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -58,3 +58,5 @@ The separate Browser smoke workflow runs Chromium against mocked API responses a
 Macro v0.12: on-demand Farside US spot BTC ETF daily flow table parser with strict headers, explicit missing fund values, sum validation and 15-minute cache; third-party source, no intraday official flow feed. News reaction uses first local observation of recent high-priority headlines, excludes event-containing 5m candle and measures 5/15/60m closed-candle changes; not actual event time or causality. Browser CI pinned to Ubuntu 24.04 because Playwright 1.51 failed to install on Ubuntu 26.04. Live provider access remains unverified.
 
 FOMC: official published December 2026 calendar and revised November 12, 2026 schedule for 2027, pinned and reviewed December 8, 2026. Regular 2027 release times are tentative convention-based, strategy-only October meeting has no invented policy announcement; static dates expire after 2027. BLS source availability remains separate. Optional operator-supplied macro expectation/actual comparison is documented in docs/macro-input.md; no automatic consensus feed, no direction inference. Sources: https://www.federalreserve.gov/newsevents/2026-december.htm ; https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm
+
+Multi-strategy v0.13: trend, mean reversion (RSI/Bollinger), breakout (prior 20-bar high), adaptive policy (causal regime selector, flat during volatile/unknown regimes). Existing virtual positions retain entry policy for exit. Same spot replay, next-open execution, costs and stop ambiguity handling. Optional stop-distance risk budget 0.25–1% in UI with 25% exposure cap, modeled costs included; gaps can exceed risk budget. Comparison uses identical historical dates and walk-forward grid. Default existing baseline retains fixed allocation. Automatic live paper engine remains separate and unchanged. No validated optimal strategy.

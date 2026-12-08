@@ -2,7 +2,8 @@
 from dataclasses import dataclass,asdict
 from math import isfinite,sqrt
 from statistics import mean,pstdev
-from engine import ema,wilder,INTERVALS
+from engine import ema,wilder,rsi,INTERVALS
+from strategies import STRATEGIES,policy,position_budget
 
 @dataclass(frozen=True)
 class Config:
@@ -14,7 +15,11 @@ class Config:
     slippage_bps:float=5.
     allocation:float=.25
     initial_cash:float=10000.
+    strategy:str='trend'
+    risk_fraction:float|None=None
     def validate(self):
+        if self.strategy not in STRATEGIES:raise ValueError('invalid strategy')
+        if self.risk_fraction is not None and (not isfinite(self.risk_fraction) or not 0<self.risk_fraction<=.02):raise ValueError('invalid risk fraction')
         if type(self.fast) is not int or type(self.slow) is not int or not 2<=self.fast<self.slow<=200:raise ValueError('invalid EMA periods')
         if not all(isfinite(x) for x in (self.atr_stop,self.reward_multiple,self.fee_bps,self.slippage_bps,self.allocation,self.initial_cash)):raise ValueError('nonfinite config')
         if not .1<=self.atr_stop<=20 or not .1<=self.reward_multiple<=20 or not 0<=self.fee_bps<=100 or not 0<=self.slippage_bps<=100 or not 0<self.allocation<=1 or self.initial_cash<=0:raise ValueError('invalid configuration')
@@ -53,30 +58,38 @@ def evaluate_metrics(equity,trades,initial):
 def replay(rows,interval,config=Config(),start=200,end=None):
     config.validate();validate_rows(rows,interval)
     end=len(rows) if end is None else end
-    if not max(config.slow,15)<=start<end<=len(rows):raise ValueError('insufficient replay/warmup data')
+    if not max(config.slow,41)<=start<end<=len(rows):raise ValueError('insufficient replay/warmup data')
     fast,slow,atr=indicators(rows[:end],config)
+    rs=rsi([r['c'] for r in rows[:end]])
+    regime_counts={};strategy_counts={}
     fee=config.fee_bps/10000;slip=config.slippage_bps/10000
     cash=config.initial_cash;pos=None;trades=[];equity=[]
     def exit_trade(raw,t,reason):
         nonlocal cash,pos
         price=raw*(1-slip);gross=pos['qty']*price;exit_fee=gross*fee;cash+=gross-exit_fee
         trades.append(dict(entry_t=pos['t'],signal_t=pos['signal_t'],exit_t=t,entry=pos['price'],exit=price,qty=pos['qty'],
-                           pnl=gross-exit_fee-pos['cost'],fees=pos['fee']+exit_fee,reason=reason));pos=None
+                           pnl=gross-exit_fee-pos['cost'],fees=pos['fee']+exit_fee,reason=reason,strategy=pos['strategy'],entry_regime=pos['regime'],modeled_stop_risk=pos['modeled_stop_risk']));pos=None
     for i in range(start,end):
         row=rows[i];prev=rows[i-1]
         # Signals observed at previous bar close; execute no earlier than next open.
-        up=fast[i-1]>slow[i-1] and prev['c']>fast[i-1]
-        down=fast[i-1]<slow[i-1] or prev['c']<slow[i-1]
+        decision=policy(rows,i-1,fast,slow,atr,rs,config.strategy)
+        regime_counts[decision['regime']]=regime_counts.get(decision['regime'],0)+1
+        strategy_counts[decision['strategy']]=strategy_counts.get(decision['strategy'],0)+1
+        up=decision['entry']
+        down=policy(rows,i-1,fast,slow,atr,rs,pos['strategy'])['exit'] if pos else False
         had_position=pos is not None
         if pos:
             if row['o']<=pos['stop']:exit_trade(row['o'],row['t'],'gap_stop')
             elif row['o']>=pos['target']:exit_trade(pos['target'],row['t'],'gap_target_conservative')
-            elif down:exit_trade(row['o'],row['t'],'trend_exit')
+            elif down:exit_trade(row['o'],row['t'],'policy_exit')
         if not had_position and up and atr[i-1]>0:
             price=row['o']*(1+slip);distance=atr[i-1]*config.atr_stop
             if price>distance:
-                budget=cash*config.allocation;qty=budget/(price*(1+fee));entry_fee=qty*price*fee
-                cash-=budget;pos=dict(t=row['t'],signal_t=prev['end'],price=price,qty=qty,fee=entry_fee,cost=budget,stop=price-distance,target=price+distance*config.reward_multiple)
+                budget=position_budget(cash,cash,price,distance,fee,slip,config.allocation,config.risk_fraction)
+                if budget>0:
+                    qty=budget/(price*(1+fee));entry_fee=qty*price*fee
+                    modeled_risk=budget-qty*(price-distance)*(1-slip)*(1-fee)
+                    cash-=budget;pos=dict(t=row['t'],signal_t=prev['end'],price=price,qty=qty,fee=entry_fee,cost=budget,stop=price-distance,target=price+distance*config.reward_multiple,strategy=decision['strategy'],regime=decision['regime'],modeled_stop_risk=modeled_risk)
         if pos:
             # OHLC cannot resolve intrabar ordering: stop wins when both are touched.
             if row['l']<=pos['stop']:exit_trade(pos['stop'],row['t'],'stop_ambiguous' if row['h']>=pos['target'] else 'stop')
@@ -88,7 +101,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
     first=rows[start]['o']*(1+slip);last=rows[end-1]['c']*(1-slip)
     metrics['buy_hold_return_pct']=(last*(1-fee)/(first*(1+fee))-1)*100
     return dict(interval=interval,config=asdict(config),metrics=metrics,trades=trades,equity=equity,
-                start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],scope='EMA trend reference strategy, long/flat spot only; no historical news/order book/funding replay')
+                start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],regime_counts=regime_counts,strategy_counts=strategy_counts,scope='Closed candle policy, long/flat spot only; no historical news/order book/funding replay. Modeled stop loss is not a bound on gap losses.')
 
 def walk_forward(rows,interval,configs,train_bars,test_bars,start=200):
     if not configs or len(configs)>8 or train_bars<50 or test_bars<20:raise ValueError('invalid fold sizes')

@@ -43,3 +43,27 @@ def compare_periods(get,days=14,now_ms=None):
         return dict(start_ms=start,end_ms=end-1,results=results,errors=errors,
                     caveat='Same historical range and fixed reference strategy. In-sample comparison, not a validated timeframe recommendation.')
     finally:LOCK.release()
+
+def compare_strategies(get,interval='15m',days=30,risk_fraction=.005,now_ms=None):
+    from strategies import STRATEGIES
+    if interval not in SUPPORTED or not 7<=days<=30:raise ValueError('invalid interval/days')
+    if not LOCK.acquire(blocking=False):raise RuntimeError('replay busy')
+    try:
+        step=INTERVALS[interval]*1000;now=int(time.time()*1000) if now_ms is None else now_ms
+        end=now//step*step;start=end-days*86400000
+        grid=[Config(strategy=k,risk_fraction=risk_fraction) for k in STRATEGIES]
+        for c in grid:c.validate()
+        rows=historical(get,interval,start-200*step,end,now_ms=now)
+        results=[]
+        for c in grid:
+            r=replay(rows,interval,c)
+            points=r['equity'];stride=max(1,len(points)//400)
+            sampled=points[::stride]
+            if sampled[-1]!=points[-1]:sampled.append(points[-1])
+            results.append(dict(strategy=c.strategy,metrics=r['metrics'],equity=sampled,strategy_counts=r['strategy_counts'],regime_counts=r['regime_counts']))
+        n=len(rows)-200
+        wf=walk_forward(rows,interval,grid,max(50,n//2),max(20,n//6))
+        wf.pop('equity')
+        return dict(interval=interval,start_ms=start,end_ms=end-1,risk_fraction=risk_fraction,results=results,walk_forward=wf,
+                    scope='Identical historical windows/cost assumptions; full-window results are in-sample comparisons. Walk-forward selects only on earlier data; insufficient-training fallback is labelled. No profitability or calibration claim.')
+    finally:LOCK.release()
