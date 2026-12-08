@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.20
+# Bitcoin Radar v0.21
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -98,3 +98,5 @@ Windows quick start (PowerShell, project directory): `powershell -NoProfile -Exe
 Alert center: durable local SQLite notifications for newly reported security flags and >=30% reported same-pool liquidity decreases (previous liquidity >=10000 USD, prior observation <=30 minutes, no cross-pool comparison). These thresholds are experimental observations, not trade signals. Alert IDs deduplicate per observation, retention 30 days / 2000 records. Telegram optional: set local environment BITCOIN_RADAR_TELEGRAM=1, BITCOIN_RADAR_TELEGRAM_TOKEN and BITCOIN_RADAR_TELEGRAM_CHAT (numeric chat ID), after starting your bot chat. Never commit or paste secrets. Only new events are queued when configured; one attempt per event, 10-second delivery cycle, 15-minute expiry, uncertain responses not retried to avoid duplicates. No automatic delivery without explicit configuration. Official Bot API: https://core.telegram.org/bots/api#sendmessage. No real Telegram credentials or delivery tested.
 
 Windows CI exposed file handles remaining open after SQLite transaction context exit. All legacy paper, news, meme and analysis archive DB contexts now explicitly close connections after commit/rollback. Tests are not skipped or relaxed. Windows local provider access still needs verification.
+
+v0.21 BTC risk state monitor: auto-mode research every 60 seconds while app runs even with browser closed and automatic paper disabled. When automatic paper is enabled its existing market cycle is reused instead of starting a second collector. Two distinct observations >=30s apart and <=180s apart confirm a state; five-minute transition cooldown; initial high/insufficient state may alert. Missing/stale analysis classified separately, no direction or trading recommendation. State transition and durable alert insert share a transaction. Local alerts default, Telegram still opt-in. Period is a minimum wait after each cycle; upstream delays can extend it.

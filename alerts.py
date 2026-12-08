@@ -41,10 +41,11 @@ class AlertStore:
         with closing(self.db()) as db,db:
             db.execute('BEGIN IMMEDIATE')
             r=db.execute('INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?)',(id,now,kind,message[:1800],'pending' if self.telegram else 'local_only'))
-            # Bound disk usage independently of notification success.
-            db.execute('DELETE FROM alerts WHERE created<?',(now-30*86400,))
-            db.execute('DELETE FROM alerts WHERE id IN (SELECT id FROM alerts ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET 2000)')
+            self.prune(db,now)
             return r.rowcount==1
+    def prune(self,db,now):
+        db.execute('DELETE FROM alerts WHERE created<?',(now-30*86400,))
+        db.execute('DELETE FROM alerts WHERE id IN (SELECT id FROM alerts ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET 2000)')
     def deliver_one(self):
         if not self.telegram:return False
         with self.send_lock:
