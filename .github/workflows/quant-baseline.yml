@@ -1,0 +1,29 @@
+name: Quant development baseline
+on:
+  push:
+    paths:
+      - 'quant_lab.py'
+      - 'quant_archive.py'
+      - 'quant_protocol.json'
+      - '.github/workflows/quant-baseline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python quant_lab.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: development-research
+          path: |
+            quant_data/development-*.json
+            quant_data/trials.jsonl
+          if-no-files-found: warn

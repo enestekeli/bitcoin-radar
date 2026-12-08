@@ -1,0 +1,38 @@
+import io,csv,zipfile,unittest,tempfile
+from datetime import date
+from pathlib import Path
+from quant_archive import ms,next_month,parse_month,aggregate_4h,checksum,digest,fetch_month,months
+from quant_lab import protocol,groups,calendar_years
+def archive(month,broken=False):
+    t=ms(month);n=(ms(next_month(month))-t)//3600000;scale=1000 if month>=date(2025,1,1) else 1
+    stream=io.StringIO();w=csv.writer(stream)
+    for i in range(n):
+        start=t+i*3600000
+        w.writerow([start*scale+(1 if broken and i==1 else 0),100,102,99,101,10,(start+3600000)*scale-1,1000,10,5,500,0])
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('BTCUSDT-1h-'+month.strftime('%Y-%m')+'.csv',stream.getvalue())
+    return out.getvalue()
+class ArchiveTests(unittest.TestCase):
+    def test_ms_and_us(self):
+        for d in (date(2024,2,1),date(2025,2,1)):
+            r=parse_month(archive(d),d);self.assertEqual(r[0]['t'],ms(d))
+            self.assertEqual(r[-1]['end'],ms(next_month(d))-1)
+            a=aggregate_4h(r);self.assertEqual(len(a)*4,len(r));self.assertEqual(a[0]['q'],4000)
+    def test_gap_rejected(self):
+        d=date(2025,1,1)
+        with self.assertRaises(ValueError):parse_month(archive(d,True),d)
+    def test_cache_verified(self):
+        d=date(2024,1,1);raw=archive(d);name='BTCUSDT-1h-2024-01.zip'
+        with tempfile.TemporaryDirectory() as tmp:
+            def get(url,limit):return (digest(raw)+'  '+name).encode() if url.endswith('CHECKSUM') else raw
+            a,m=fetch_month(d,tmp,get);b,_=fetch_month(d,tmp,lambda *a: self.fail('cached data fetched again'))
+            self.assertEqual(a,b);self.assertEqual(m['sha256'],digest(raw))
+            (Path(tmp)/name).write_bytes(b'bad')
+            with self.assertRaises(ValueError):fetch_month(d,tmp,get)
+    def test_lock(self):
+        p,_=protocol();ds=list(months(date.fromisoformat(p['warmup_start']),date.fromisoformat(p['development_end'])))
+        self.assertEqual(len(ds),38);self.assertEqual(ds[-1],date(2024,11,1))
+        self.assertEqual(p['validation_end'],'2025-12-01')
+    def test_group_metrics(self):
+        x=groups([dict(entry_regime='ranging',pnl=5,modeled_stop_risk=2)])
+        self.assertEqual(x['ranging']['mean_r'],2.5)

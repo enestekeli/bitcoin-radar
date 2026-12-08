@@ -1,0 +1,35 @@
+{
+  "protocol": "baseline-v1",
+  "symbol": "BTCUSDT",
+  "instrument": "spot",
+  "warmup_start": "2021-10-01",
+  "development_start": "2021-12-01",
+  "development_end": "2024-12-01",
+  "validation_end": "2025-12-01",
+  "holdout_end": "2026-12-01",
+  "intervals": [
+    "1h",
+    "4h"
+  ],
+  "strategies": [
+    "trend",
+    "mean_reversion",
+    "breakout",
+    "adaptive"
+  ],
+  "filter_multiples": [
+    0,
+    4
+  ],
+  "fee_bps": 10,
+  "slippage_bps": 5,
+  "allocation": 0.1,
+  "risk_fraction": 0.005,
+  "fast": 21,
+  "slow": 50,
+  "atr_stop": 2,
+  "reward_multiple": 2,
+  "trailing": false,
+  "selection": "No winner selection or holdout evaluation in baseline-v1. Report all 16 development trials. Any future validation requires separate frozen protocol and accounting of prior trials.",
+  "scope": "Closed candles only; funding, spread, historical order book, real news and live gates not replayed. Holdout and validation never requested by baseline runner."
+}

@@ -89,7 +89,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
             elif down:exit_trade(row['o'],row['t'],'policy_exit')
         if not had_position and up and atr[i-1]>0:
             price=row['o']*(1+slip);distance=atr[i-1]*config.atr_stop
-            if price>distance:
+            if row['o']>distance:
                 entry_candidates+=1
                 costs=geometry(row['o'],row['o'],distance,config.reward_multiple,config.fee_bps,config.slippage_bps,config.min_target_cost_multiple)
                 rejected=config.min_target_cost_multiple>0 and not costs['eligible']
