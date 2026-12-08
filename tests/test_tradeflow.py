@@ -30,3 +30,13 @@ class FlowTests(unittest.TestCase):
         with self.assertRaises(FlowGap):f.apply(event(2,1000))
     def test_future_trade(self):
         with self.assertRaises(FlowGap):self.f.apply(event(1,1010))
+
+class CumulativeTests(unittest.TestCase):
+    def test_session_delta(self):
+        from tradeflow import TradeFlow
+        now=1800000000
+        f=TradeFlow(clock=lambda:now)
+        e=dict(e='aggTrade',s='BTCUSDT',a=1,T=now*1000,p='100',q='2',m=False)
+        f.apply(e);f.apply(dict(e,a=2,q='1',m=True))
+        x=f.metrics()['cumulative'];self.assertEqual(x['quote'],100);self.assertEqual(x['base'],1);self.assertEqual(x['count'],2)
+        f.reset();self.assertIsNone(f.metrics())

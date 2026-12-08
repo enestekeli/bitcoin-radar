@@ -11,8 +11,10 @@ from research import run_research,compare_periods
 from paper import PaperLedger
 from analysis_history import AnalysisHistory
 from llm_explain import explain
+from liquidations import LiquidationStream
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
+LIQ=LiquidationStream()
 ROOT=Path(__file__).parent
 NEWS=None
 MEMES=None
@@ -54,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
                 result=NEWS.report() if NEWS else {'error':'not started'}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200 if NEWS else 503
             elif url.path=='/api/live':
-                data=json.dumps(LIVE.report(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+                data=json.dumps(dict(LIVE.report(),liquidations=LIQ.report()),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):
                 result=market(parse_qs(url.query).get('mode',['auto'])[0],LIVE,NEWS,CAL) if url.path=='/api/market' else MEMES.scan() if MEMES else {'error':'radar not started'}
                 if url.path=='/api/market' and 'analysis' in result and HISTORY:
@@ -90,8 +92,8 @@ if __name__=='__main__':
     MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
     PAPER=PaperLedger(ROOT/'paper.sqlite3')
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
-    LIVE.start()
+    LIVE.start();LIQ.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:
-        LIVE.stop();NEWS.stop();MEMES.stop()
+        LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

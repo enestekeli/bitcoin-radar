@@ -14,6 +14,7 @@ class TradeFlow:
 
     def reset(self):
         self.events=deque(); self.last_id=None; self.last_ts=None; self.started=None
+        self.cvd_quote=Decimal(0);self.cvd_base=Decimal(0);self.session_count=0
 
     def apply(self,event):
         try:
@@ -30,6 +31,8 @@ class TradeFlow:
             if len(self.events)>=self.max_trades:raise ValueError('trade capacity exceeded')
             if self.started is None:self.started=ts
             self.events.append((ts,p,p*q,event['m']))
+            self.cvd_quote+=(-p*q if event['m'] else p*q)
+            self.cvd_base+=(-q if event['m'] else q);self.session_count+=1
             self.last_id=uid; self.last_ts=ts
             return True
         except (ValueError,KeyError,TypeError,InvalidOperation,OverflowError) as exc:
@@ -50,4 +53,4 @@ class TradeFlow:
             complete=now-self.started>=seconds
             windows[str(seconds)]=dict(buy_quote=float(buy),sell_quote=float(sell),delta_quote=float(buy-sell),
                 taker_buy_share=float(buy/(buy+sell)) if buy+sell else None,count=len(rows),complete=complete)
-        return dict(windows=windows,age_seconds=now-self.last_ts,scope='Binance BTCUSDT spot aggregate trades; rolling quote delta')
+        return dict(windows=windows,age_seconds=now-self.last_ts,cumulative=dict(quote=float(self.cvd_quote),base=float(self.cvd_base),started_epoch=self.started,count=self.session_count,scope='continuous session; resets after gap or reconnect'),scope='Binance BTCUSDT spot aggregate trades; rolling quote delta')
