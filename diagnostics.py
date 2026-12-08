@@ -11,6 +11,8 @@ from urllib.error import HTTPError
 from economic import URL as BLS_URL,parse_calendar
 from etf import URL as ETF_URL,parse as parse_etf
 from news import FEEDS,parse_feed
+from launch_research import profile_ids,BASE as DEX_BASE
+from memes import GECKO,pool_candidates
 def probe():
     from websocket import create_connection
     from liquidations import URL as LIQ
@@ -34,6 +36,8 @@ def probe():
     jobs['ETF daily flows']=lambda:parse_etf(get(ETF_URL,raw=True),time.time())
     for name,(url,tier) in FEEDS.items():
         jobs['News: '+name]=lambda name=name,url=url,tier=tier:parse_feed(get(url,raw=True),name,tier,time.time())
+    jobs['DEX Screener profiles']=lambda:profile_ids(get(DEX_BASE+'token-profiles/latest/v1'))
+    jobs['GeckoTerminal new pools']=lambda:pool_candidates(get(GECKO+'solana/new_pools',{'include':'base_token','page':1}),'solana',time.time())
     out={}
     def check(fn):
         start=time.monotonic()

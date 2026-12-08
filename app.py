@@ -15,6 +15,7 @@ from liquidations import LiquidationStream
 from auto_paper import AutoPaper
 from etf import ETFCollector
 from news_reaction import ReactionResearch
+from launch_research import LaunchResearch
 from macro_surprise import report as macro_report
 import time
 import os,threading
@@ -30,12 +31,16 @@ EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
 REACTION=ReactionResearch(get)
+LAUNCH=LaunchResearch(get)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlsplit(self.path)
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/launch-research':
+                result=LAUNCH.report()
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/meme-history':
                 q=parse_qs(url.query)
                 result=MEMES.history(q.get('chain',[''])[0],q.get('address',[''])[0]) if MEMES else []
