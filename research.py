@@ -24,3 +24,22 @@ def run_research(get,interval='15m',days=14,now_ms=None):
         base['trades']=base['trades'][-100:]
         return dict(baseline=base,walk_forward=wf,source='Binance spot closed candles',days=days)
     finally:LOCK.release()
+
+def compare_periods(get,days=14,now_ms=None):
+    if not 7<=days<=30:raise ValueError('invalid comparison days')
+    if not LOCK.acquire(blocking=False):raise RuntimeError('replay busy')
+    try:
+        now=int(time.time()*1000) if now_ms is None else now_ms
+        # All candidates share an exact UTC 4h-aligned evaluation range.
+        end=now//14400000*14400000;start=end-days*86400000
+        results=[];errors=[]
+        for interval in SUPPORTED:
+            step=INTERVALS[interval]*1000
+            try:
+                rows=historical(get,interval,start-200*step,end,now_ms=now)
+                r=replay(rows,interval)
+                results.append(dict(interval=interval,metrics=r['metrics'],start_ms=r['start_ms'],end_ms=r['end_ms']))
+            except Exception as e:errors.append(dict(interval=interval,error=type(e).__name__))
+        return dict(start_ms=start,end_ms=end-1,results=results,errors=errors,
+                    caveat='Same historical range and fixed reference strategy. In-sample comparison, not a validated timeframe recommendation.')
+    finally:LOCK.release()
