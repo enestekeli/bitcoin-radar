@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.10
+# Bitcoin Radar v0.11
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -48,3 +48,5 @@ CI now checks Python compilation, inline browser JavaScript syntax and duplicate
 Observed flow disagreement compares first/last executed trade price with net signed quote volume in the same complete 15/60/300-second window, minimum 20 trades, 5 bps price change and 20% net imbalance thresholds. Futures context compares aligned 15m OI quantity and implied valuation (OI notional/quantity), with separately timestamped current funding. Neither is a validated reversal or long/short positioning signal.
 
 Descriptive evaluation groups archived observations by engine version, selected interval and mode, excludes overlapping horizons within each group, counts unresolved observations, reports absolute move and directional match only with at least 20 directional observations. It does NOT calibrate a probability or automatically change risk weights. Optional automatic paper research: set BITCOIN_RADAR_AUTO_PAPER=1 before starting; separate persisted virtual account, fixed 100 USDT long-only entry, low-risk/reviewable bullish gates, sampled virtual 2% loss and 4% gain checks, 5% initial-equity entry guard. Disabled by default. No real orders, no leverage, no guaranteed stop execution, no validated profitability. Only evaluated while application runs.
+
+Terminal v0.11: responsive dark layout, section navigation, chart-first display, candle viewport (12–120 existing closed bars), zoom/pan/reset via mouse, touch pointer and keyboard, crosshair/OHLC readout, independent EMA21/50, level, volume and structure toggles. No third-party chart library. Historical fetch is unchanged; zoom does not fetch older bars. Browser interaction must be validated separately from JS syntax.
