@@ -37,5 +37,17 @@ class MemeTests(unittest.TestCase):
             self.assertEqual(first['candidates'][0]['security']['status'],'critical_flags')
             count=len(calls);self.assertTrue(m.scan()['cached']);self.assertEqual(len(calls),count)
             now[0]+=121;self.assertEqual(m.scan()['candidates'][0]['history']['liquidity_change_pct'],0)
+    def test_status_and_history(self):
+        now=[NOW]
+        def get(url,params):
+            if 'goplus' in url:return {'code':1,'result':{A:{'is_honeypot':'0'}}}
+            return pools() if '/eth/' in url else {'data':[]}
+        with tempfile.TemporaryDirectory() as d:
+            m=MemeRadar(get,Path(d)/'m.db',clock=lambda:now[0])
+            self.assertEqual(m.report()['status'],'warming_up')
+            m.scan();self.assertEqual(m.report()['status'],'ok')
+            self.assertEqual(len(m.history('ethereum',A)),1)
+            now[0]+=601;self.assertEqual(m.report()['status'],'stale')
+            with self.assertRaises(ValueError):m.history('bad',A)
     def test_provider_missing(self):
         with self.assertRaises(ValueError):fetch_security(lambda *a:{'code':0},'ethereum',A)

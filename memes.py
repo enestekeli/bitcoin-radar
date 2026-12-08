@@ -127,9 +127,37 @@ class MemeRadar:
     def __init__(self,get,path,clock=time.time,security_limit=12):
         self.get=get;self.path=str(path);self.clock=clock;self.security_limit=security_limit;self.lock=threading.Lock()
         self.cached=None;self.cached_at=None
+        self.stop_event=threading.Event();self.thread=None;self.status_lock=threading.Lock();self.error=None
+        self.last_success=None
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS samples (chain TEXT, pool TEXT, token TEXT, observed INTEGER, payload TEXT, PRIMARY KEY(chain,pool,observed))')
     def db(self):return sqlite3.connect(self.path,timeout=10)
+    def start(self):
+        if self.thread and self.thread.is_alive():return
+        self.stop_event.clear()
+        self.thread=threading.Thread(target=self.run,daemon=True,name='meme-radar');self.thread.start()
+    def run(self):
+        while not self.stop_event.is_set():
+            try:
+                self.scan()
+                with self.status_lock:self.error=None
+            except Exception as e:
+                with self.status_lock:self.error=type(e).__name__
+            if self.stop_event.wait(300):break
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:self.thread.join(timeout=2)
+    def report(self):
+        with self.status_lock:
+            result=self.last_success
+            if result is None:return dict(as_of=None,candidates=[],failures=[],coverage='Waiting for first scan',status='unavailable' if self.error else 'warming_up',error=self.error)
+            age=self.clock()-result[0]
+            return dict(result[1],status='stale' if age>600 or self.error else 'partial' if result[1]['failures'] else 'ok',age_seconds=age,error=self.error)
+    def history(self,chain,token):
+        if chain not in NETWORKS or not address(chain,token):raise ValueError('invalid token identity')
+        with self.db() as db:
+            rows=db.execute('SELECT observed,payload FROM samples WHERE chain=? AND token=? ORDER BY observed DESC LIMIT 200',(chain,address(chain,token))).fetchall()
+        return [dict(observed=t,pool=c['pool'],price_usd=c['price_usd'],liquidity=c['liquidity'],volume1h=c['volume1h'],security_status=c['security']['status']) for t,p in rows for c in [json.loads(p)]]
     def scan(self):
         with self.lock:
             now=self.clock()
@@ -177,4 +205,5 @@ class MemeRadar:
             self.cached=dict(as_of=datetime.fromtimestamp(now,timezone.utc).isoformat(),candidates=candidates,failures=failures,
                 coverage='First new-pool page per chain, up to 20 pools each; not pre-launch discovery. Token classification and CEX listing prospects unverified.',cached=False)
             self.cached_at=self.clock()
+            with self.status_lock:self.last_success=(now,self.cached);self.error=None
             return self.cached

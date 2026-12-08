@@ -18,6 +18,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/meme-history':
+                q=parse_qs(url.query)
+                result=MEMES.history(q.get('chain',[''])[0],q.get('address',[''])[0]) if MEMES else []
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/meme-status':
+                result=MEMES.report() if MEMES else {'status':'not_started','candidates':[],'failures':[]}
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/news':
                 result=NEWS.report() if NEWS else {'error':'not started'}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200 if NEWS else 503
@@ -32,9 +39,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type',content); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
 if __name__=='__main__':
     NEWS=NewsCollector(get,ROOT/'news.sqlite3');NEWS.start()
-    MEMES=MemeRadar(get,ROOT/'memes.sqlite3')
+    MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
     LIVE.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:
-        LIVE.stop();NEWS.stop()
+        LIVE.stop();NEWS.stop();MEMES.stop()
