@@ -1,6 +1,7 @@
 """Deterministic read-only market research. No order placement."""
 from statistics import mean, median
 from math import isfinite
+from structure import market_structure, regime
 import time
 
 INTERVALS={'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800}
@@ -57,7 +58,7 @@ def analyze(rows,interval,now=None):
     volume=sum(x['v'] for x in window)
     vwap=sum(x['q'] for x in window)/volume if volume else None
     cvd=sum(2*x['b']-x['q'] for x in rows[-10:])
-    return dict(interval=interval,price=price,direction=direction,rsi=rsi(c)[-1],atr=atr,atr_pct=100*atr/price,trend_strength=strength,relative_volume=vr,taker_buy_share=taker,macd_histogram=mac[-1]-sig,support=support,resistance=resistance,ema={str(k):v[-120:] for k,v in e.items()},candles=rows[-120:],bollinger=dict(lower=avg-2*sd,middle=avg,upper=avg+2*sd),rolling_vwap_20=vwap,quote_delta_10=cvd,last_close_ms=rows[-1]['end'])
+    return dict(structure=market_structure(rows[-120:]),regime=regime(rows,atr,strength),interval=interval,price=price,direction=direction,rsi=rsi(c)[-1],atr=atr,atr_pct=100*atr/price,trend_strength=strength,relative_volume=vr,taker_buy_share=taker,macd_histogram=mac[-1]-sig,support=support,resistance=resistance,ema={str(k):v[-120:] for k,v in e.items()},candles=rows[-120:],bollinger=dict(lower=avg-2*sd,middle=avg,upper=avg+2*sd),rolling_vwap_20=vwap,quote_delta_10=cvd,last_close_ms=rows[-1]['end'])
 
 def frame_rank(frames,mode):
     preferred={'scalp':['1m','3m','5m','15m'],'day':['5m','15m','30m','1h'],'swing':['1h','4h','1d'],'auto':['1m','3m','5m','15m','30m','1h']}[mode]

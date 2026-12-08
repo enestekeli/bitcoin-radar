@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.3
+# Bitcoin Radar v0.4
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -18,3 +18,5 @@ Sources: https://github.com/binance/binance-spot-api-docs ; https://docs.dexscre
 Live v0.3: combined public spot depth/aggregate trade stream, buffered snapshot bootstrap, sequence checks, reconnect, periodic resnapshot, stale-data invalidation, rolling 15/60/300-second quote delta with warm-up flags, and public futures OI/funding/basis snapshots. Dashboard polls cached live state every two seconds. REST remains a labeled fallback; absent live depth or incomplete 60-second trade flow marks market risk incomplete. Live flow and futures are contextual data, not calibrated risk factors. No live connectivity test yet. Binance docs: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md
 
 Trade-level volume profile uses quote notional in 10 USDT price buckets, contiguous 70% value area, POC/VAH/VAL and warm-up status. Risk engine adds transparent heuristic flags for contradictory complete trade-flow windows, unusually high funding and mark/index divergence. No claim of calibrated predictive accuracy.
+
+Market structure: delayed confirmed pivots, close-based BOS/CHoCH, wick-only sweep candidates, three-candle FVG, last-opposite-candle order block candidates, equal-level liquidity candidates, pivot trendlines and market regime. These are heuristics, not evidence of institutional orders. Chart displays recent structure events and active zones; pivot confirmation uses only already closed candles. Tests cover prefix invariance.

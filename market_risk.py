@@ -14,6 +14,11 @@ def enrich_risk(risk,frame,flow,futures):
             a,b=w['taker_buy_share'],short['taker_buy_share']
             if a is not None and b is not None and abs(a-b)>.35:
                 flag(10,'Kısa vadeli alış/satış baskısı hızla değişiyor')
+    structure=frame.get('structure',{})
+    recent={x['t'] for x in frame.get('candles',[])[-3:]}
+    if any(e['kind'] in ('SWEEP','CHOCH') and e['t'] in recent and e['side']!=frame['direction'] for e in structure.get('events',[])):
+        flag(10,'Son üç mumda ana trende ters yapı değişimi veya likidite süpürmesi adayı')
+    if frame.get('regime',{}).get('name')=='volatile':flag(10,'Olağandışı volatilite rejimi')
     if futures:
         if abs(futures['last_funding_rate'])>.001:flag(10,'Mutlak funding yüksek; kaldıraçlı piyasa riski')
         if abs(futures['basis_bps'])>30:flag(10,'Vadeli mark/index farkı geniş')
