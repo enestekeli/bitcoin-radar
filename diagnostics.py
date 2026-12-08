@@ -7,6 +7,10 @@ from oi_history import fetch as oi
 from derivatives import fetch as futures
 from engine import parse_klines
 from live import URL
+from urllib.error import HTTPError
+from economic import URL as BLS_URL,parse_calendar
+from etf import URL as ETF_URL,parse as parse_etf
+from news import FEEDS,parse_feed
 def probe():
     from websocket import create_connection
     from liquidations import URL as LIQ
@@ -26,11 +30,18 @@ def probe():
     jobs={'Binance candles':candles,'OKX quote':lambda:okx(get,clock),'Bybit quote':lambda:bybit(get,clock),
           'Binance futures':lambda:futures(get),'Binance OI':lambda:oi(get),
           'Spot WebSocket':lambda:socket(URL,'depthUpdate'),'Futures WebSocket heartbeat':lambda:socket(LIQ,'markPriceUpdate')}
+    jobs['BLS calendar']=lambda:parse_calendar(get(BLS_URL,raw=True),time.time())
+    jobs['ETF daily flows']=lambda:parse_etf(get(ETF_URL,raw=True),time.time())
+    for name,(url,tier) in FEEDS.items():
+        jobs['News: '+name]=lambda name=name,url=url,tier=tier:parse_feed(get(url,raw=True),name,tier,time.time())
     out={}
     def check(fn):
         start=time.monotonic()
         try:fn();return dict(ok=True,ms=round((time.monotonic()-start)*1000))
-        except Exception as e:return dict(ok=False,error=type(e).__name__,ms=round((time.monotonic()-start)*1000))
+        except Exception as e:
+            r=dict(ok=False,error=type(e).__name__,ms=round((time.monotonic()-start)*1000))
+            if isinstance(e,HTTPError):r['http_status']=e.code
+            return r
     with ThreadPoolExecutor(max_workers=4) as ex:
         fs={ex.submit(check,fn):name for name,fn in jobs.items()}
         for f in as_completed(fs):out[fs[f]]=f.result()

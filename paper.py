@@ -54,6 +54,7 @@ class PaperLedger:
                 modeled=amount*(1-dec(plan['stop'])*(1-SLIP)*(1-FEE)/(expected*(1+FEE)))
                 if modeled>cash*dec(limits.risk_fraction)+Decimal('0.000001'):raise ValueError('virtual risk budget exceeded')
             if side=='buy':
+                if plan is None and db.execute('SELECT 1 FROM position_plan WHERE id=1').fetchone():raise ValueError('cannot add to planned position')
                 if amount>cash:raise ValueError('insufficient virtual cash')
                 price=ask*(1+SLIP);filled=amount/(price*(1+FEE))
                 if filled>aq:raise ValueError('insufficient observed top-level liquidity')
@@ -103,6 +104,7 @@ class PaperLedger:
         return sorted(groups.values(),key=lambda g:g['strategy'])
     def report(self,live):
         with self.db() as db:
+            db.execute('BEGIN')
             db.row_factory=sqlite3.Row
             cash,qty,basis=map(dec,db.execute('SELECT cash,qty,basis FROM account WHERE id=1').fetchone())
             trades=[dict(r) for r in db.execute('SELECT * FROM fills ORDER BY time DESC,rowid DESC LIMIT 100')]

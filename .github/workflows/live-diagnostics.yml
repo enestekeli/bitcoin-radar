@@ -1,11 +1,15 @@
 name: Live provider diagnostics
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'diagnostics.py'
+      - '.github/workflows/live-diagnostics.yml'
 permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4

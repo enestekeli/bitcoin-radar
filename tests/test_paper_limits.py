@@ -58,3 +58,21 @@ class AdaptivePaperTests(unittest.TestCase):
         f=analyze(rows,'5m',1800000000000)
         self.assertEqual(set(f['strategy_signals']),{'trend','mean_reversion','breakout','adaptive'})
         self.assertTrue(f['strategy_signals']['adaptive']['entry'])
+
+    def test_plan_and_fill_atomic_rejection(self):
+        from paper_limits import Limits
+        p=self.auto.ledger
+        plan=dict(strategy='trend',entry_price=self.ask*1.0005,stop=1,target=200)
+        with self.assertRaises(ValueError):p.place('buy',1000,'atomic_invalid_0001',self.live(),plan=plan,limits=Limits())
+        a=p.report(self.live())
+        self.assertEqual(a['cash'],10000);self.assertEqual(a['fills'],[]);self.assertIsNone(a['position_plan'])
+    def test_cannot_add_unplanned(self):
+        self.auto.evaluate(self.market())
+        with self.assertRaises(ValueError):self.auto.ledger.place('buy',100,'unplanned_add_0001',self.live())
+        self.assertEqual(len(self.auto.report()['account']['fills']),1)
+    def test_peak_persistence(self):
+        from paper_limits import Limits
+        self.auto.ledger.limit_status(11000,Limits(),update=True)
+        a=AutoPaper(self.path,lambda:{},self.live,clock=lambda:self.now)
+        self.assertEqual(a.report()['limit_status']['peak'],11000)
+        self.assertIn('drawdown',a.evaluate(self.market())['reason'])
