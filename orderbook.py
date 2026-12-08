@@ -67,7 +67,8 @@ class OrderBook:
             if first>self.last_id+1:raise ValueError('sequence gap')
             bid_updates=self._levels(event['b'],True)
             ask_updates=self._levels(event['a'],True)
-            bids,asks=self.bids.copy(),self.asks.copy()
+            # One stream producer owns these dicts. Any invalid mutation resets both books.
+            bids,asks=self.bids,self.asks
             for book,updates in ((bids,bid_updates),(asks,ask_updates)):
                 for price,quantity in updates.items():
                     if quantity==0:book.pop(price,None)

@@ -5,17 +5,19 @@ def finite(x):return isinstance(x,(int,float)) and not isinstance(x,bool) and is
 
 def divergence(rows,complete):
     if not complete or len(rows)<20:return dict(status='insufficient',kind=None)
-    # Compare endpoints of the same observed executed-trade window.
-    first,last=rows[0],rows[-1]
-    span=last[0]-first[0]
-    if span<=0:return dict(status='insufficient',kind=None)
     buy=sum((x[2] for x in rows if not x[3]),Decimal(0))
     sell=sum((x[2] for x in rows if x[3]),Decimal(0))
+    return divergence_totals(rows[0],rows[-1],len(rows),buy,sell,complete)
+
+def divergence_totals(first,last,count,buy,sell,complete):
+    if not complete or count<20 or first is None or last is None:return dict(status='insufficient',kind=None)
+    span=last[0]-first[0]
+    if span<=0:return dict(status='insufficient',kind=None)
     if buy+sell<=0:return dict(status='insufficient',kind=None)
     change=float(last[1]/first[1]-1)*10000
     balance=float((buy-sell)/(buy+sell))
     kind='price_up_sell_pressure' if change>=5 and balance<=-.2 else 'price_down_buy_pressure' if change<=-5 and balance>=.2 else 'none'
-    return dict(status='observed',kind=kind,price_change_bps=change,delta_share=balance,count=len(rows),span_seconds=span,
+    return dict(status='observed',kind=kind,price_change_bps=change,delta_share=balance,count=count,span_seconds=span,
                 scope='Same spot trade window; disagreement heuristic, not a reversal forecast.')
 
 def futures_context(oi,futures,now_ms):

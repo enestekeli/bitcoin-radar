@@ -9,6 +9,10 @@ def profile(events, tick='10', value_fraction=0.7):
         if price<=0 or notional<=0:raise ValueError('invalid trade')
         key=int(price//tick)
         bins[key]=bins.get(key,Decimal(0))+notional
+    return profile_bins(bins,tick,value_fraction)
+
+def profile_bins(bins,tick=Decimal('10'),value_fraction=.7):
+    if tick<=0 or not 0<value_fraction<=1:raise ValueError('invalid profile configuration')
     if not bins:return None
     total=sum(bins.values())
     peak=min(bins,key=lambda k:(-bins[k],k))

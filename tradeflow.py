@@ -2,7 +2,8 @@
 from collections import deque
 from decimal import Decimal, InvalidOperation
 from time import time
-from flow_context import divergence
+from flow_context import divergence_totals
+from volume_profile import profile_bins
 
 class FlowGap(ValueError):
     pass
@@ -42,16 +43,34 @@ class TradeFlow:
     def prune(self,now):
         while self.events and self.events[0][0]<=now-self.window:self.events.popleft()
 
-    def metrics(self):
+    def metrics(self,include_profile=False):
         now=self.clock(); self.prune(now)
         if self.started is None or self.last_ts is None or not 0<=now-self.last_ts<=5:return None
-        windows={}
-        for seconds in (15,60,300):
-            if seconds>self.window:continue
-            rows=[e for e in self.events if e[0]>now-seconds and e[0]<=now]
-            buy=sum((e[2] for e in rows if not e[3]),Decimal(0))
-            sell=sum((e[2] for e in rows if e[3]),Decimal(0))
+        windows={};bins={};sizes=[s for s in (15,60,300) if s<=self.window]
+        buy=sell=Decimal(0);count=0;first=last=None;idx=0;tick=Decimal('10')
+        def emit(seconds):
             complete=now-self.started>=seconds
             windows[str(seconds)]=dict(buy_quote=float(buy),sell_quote=float(sell),delta_quote=float(buy-sell),
-                taker_buy_share=float(buy/(buy+sell)) if buy+sell else None,count=len(rows),complete=complete,divergence=divergence(rows,complete))
-        return dict(windows=windows,age_seconds=now-self.last_ts,cumulative=dict(quote=float(self.cvd_quote),base=float(self.cvd_base),started_epoch=self.started,count=self.session_count,scope='continuous session; resets after gap or reconnect'),scope='Binance BTCUSDT spot aggregate trades; rolling quote delta')
+                taker_buy_share=float(buy/(buy+sell)) if buy+sell else None,count=count,complete=complete,
+                divergence=divergence_totals(first,last,count,buy,sell,complete))
+        # Newest to oldest; emit each nested window at its cutoff. No list copies.
+        for e in reversed(self.events):
+            if e[0]>now:continue
+            while idx<len(sizes) and e[0]<=now-sizes[idx]:
+                emit(sizes[idx]);idx+=1
+            if idx==len(sizes) and not include_profile:break
+            if idx<len(sizes):
+                if last is None:last=e
+                first=e;count+=1
+                if e[3]:sell+=e[2]
+                else:buy+=e[2]
+            if include_profile:
+                k=int(e[1]//tick);bins[k]=bins.get(k,Decimal(0))+e[2]
+        while idx<len(sizes):
+            emit(sizes[idx]);idx+=1
+        result=dict(windows=windows,age_seconds=now-self.last_ts,cumulative=dict(quote=float(self.cvd_quote),base=float(self.cvd_base),started_epoch=self.started,count=self.session_count,scope='continuous session; resets after gap or reconnect'),scope='Binance BTCUSDT spot aggregate trades; rolling quote delta')
+        if include_profile:
+            try:result['profile']=profile_bins(bins)
+            except ValueError:result['profile']=None
+            result['profile_complete']=windows.get('300',{}).get('complete',False)
+        return result

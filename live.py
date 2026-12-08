@@ -3,7 +3,6 @@ import json, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
-from volume_profile import profile
 from walls import WallTracker
 from depth_history import buckets as heatmap_buckets
 
@@ -32,22 +31,20 @@ class LiveMarket:
             self.cached_book=None; self.cached_flow=None; self.published_at=None
 
     def publish(self):
+        started=time.monotonic()
         try:
+            published_wall=int(time.time()*1000)
             book=self.book.metrics()
             book.update(bids=[[float(p),float(self.book.bids[p])] for p in sorted(self.book.bids,reverse=True)[:20]],
                         asks=[[float(p),float(self.book.asks[p])] for p in sorted(self.book.asks)[:20]],
-                        type='WebSocket synchronized spot book',received_ms=int(time.time()*1000))
+                        type='WebSocket synchronized spot book',received_ms=published_wall)
             book['heatmap']=heatmap_buckets(self.book.bids,self.book.asks,book['mid'],book['band_covered'])
             book['liquidity_walls']=self.walls.update(self.book.bids,self.book.asks,book['band_covered'])
         except ResyncRequired:
             self.walls.reset();book=None
-        flow=self.flow.metrics()
-        if flow:
-            try:flow['profile']=profile([e for e in self.flow.events if e[0]<=self.flow.clock()])
-            except ValueError:flow['profile']=None
-            flow['profile_complete']=flow['windows']['300']['complete']
+        flow=self.flow.metrics(include_profile=True)
         with self.lock:
-            self.cached_book=book; self.cached_flow=flow; self.published_at=time.monotonic()
+            self.cached_book=book; self.cached_flow=flow; self.published_at=started
             self.status='live' if book else 'warming_up'; self.error=None
 
     def report(self):

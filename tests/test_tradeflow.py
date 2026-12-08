@@ -40,3 +40,27 @@ class CumulativeTests(unittest.TestCase):
         f.apply(e);f.apply(dict(e,a=2,q='1',m=True))
         x=f.metrics()['cumulative'];self.assertEqual(x['quote'],100);self.assertEqual(x['base'],1);self.assertEqual(x['count'],2)
         f.reset();self.assertIsNone(f.metrics())
+
+class OptimizedFlowTests(unittest.TestCase):
+    def test_reference_equivalence(self):
+        from decimal import Decimal
+        from flow_context import divergence
+        from volume_profile import profile
+        now=[1800000000.]
+        f=TradeFlow(clock=lambda:now[0])
+        for i in range(1201):
+            now[0]=1800000000+i*.25
+            f.apply(event(i,now[0],i%3==0,str(60000+i%31),str((i%11+1)/100)))
+        r=f.metrics(include_profile=True)
+        for sec in (15,60,300):
+            rows=[e for e in f.events if now[0]-sec<e[0]<=now[0]]
+            b=sum((e[2] for e in rows if not e[3]),Decimal(0));s=sum((e[2] for e in rows if e[3]),Decimal(0))
+            w=r['windows'][str(sec)]
+            self.assertEqual(w['buy_quote'],float(b));self.assertEqual(w['sell_quote'],float(s))
+            self.assertEqual(w['count'],len(rows));self.assertEqual(w['divergence'],divergence(rows,True))
+        self.assertEqual(r['profile'],profile(f.events))
+    def test_short_window_profile(self):
+        f=TradeFlow(window=10,clock=lambda:1000)
+        f.apply(event(1,1000))
+        self.assertEqual(f.metrics(include_profile=True)['windows'],{})
+        self.assertEqual(f.metrics(include_profile=True)['profile']['total_quote'],200)

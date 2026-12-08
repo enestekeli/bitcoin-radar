@@ -87,9 +87,10 @@ class MacroContext:
                                  windows=[matched(out['BTC'],obs,today,d) for d in (30,90)] if status=='observed' else [],
                                  source='FRED' if key in SERIES else 'operator supplied, unverified',
                                  url='https://fred.stlouisfed.org/series/'+key if key in SERIES else None))
-            self.cached=dict(status='partial' if errors else 'ok',checked=now,correlations=rows,global_market=out.get('global'),errors=errors,
+            result=dict(status='partial' if errors else 'ok',checked=now,correlations=rows,errors=errors,
                 scope='Pearson correlation of log returns between common observation dates, 30/90 calendar days. Weekend intervals matched, gaps >4 days excluded. BTC USDT UTC closes and traditional market fixing times differ; no synchronized intraday data or causal inference. Fed broad dollar index is not DXY. Local DXY/gold not independently verified.')
             # Public key name kept explicit in all responses.
-            self.cached['global']=self.cached.pop('global_market')
+            result['global']=out.get('global')
+            self.cached=result
             self.checked=now
             return self._report()
