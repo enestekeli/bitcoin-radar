@@ -29,16 +29,21 @@ def parse_month(raw,month):
         with z.open(names[0]) as f:source=list(csv.reader(io.TextIOWrapper(f,encoding='utf-8-sig')))
     if source and source[0][0].lower() in ('open_time','open time','opentime'):source.pop(0)
     if len(source)!=(end-start)//step:raise ValueError(f'{month}: monthly coverage mismatch {len(source)} vs {(end-start)//step}')
-    normalized=[]
+    normalized=[];source_ends=[]
     for i,row in enumerate(source):
         if len(row)!=12:raise ValueError('invalid archive schema')
         t,e=int(row[0]),int(row[6]);expected=start+i*step
         if month>=date(2025,1,1):
-            if t!=expected*1000 or e!=(expected+step)*1000-1:raise ValueError('microsecond timestamp mismatch')
+            if t!=expected*1000 or not (expected+step-60000)*1000<=e< (expected+step)*1000:raise ValueError('microsecond timestamp mismatch')
             t//=1000;e//=1000
-        if t!=expected or e!=expected+step-1:raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{expected+step-1}')
-        row[0]=t;row[6]=e;normalized.append(row)
-    return parse_klines(normalized,now=end)
+        scheduled=expected+step-1
+        if t!=expected or not 0<=scheduled-e<=60000:raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{scheduled}')
+        # Some source candles end slightly early. Preserve source close, but never
+        # expose their signal earlier than the scheduled UTC hour boundary.
+        source_ends.append(e);row[0]=t;row[6]=scheduled;normalized.append(row)
+    rows=parse_klines(normalized,now=end)
+    for r,e in zip(rows,source_ends):r['source_end']=e
+    return rows
 def fetch_month(month,root,get=read):
     name='BTCUSDT-1h-'+month.strftime('%Y-%m')+'.zip';root=Path(root);root.mkdir(parents=True,exist_ok=True)
     p=root/name;side=root/(name+'.CHECKSUM')
@@ -52,7 +57,8 @@ def fetch_month(month,root,get=read):
         parse_month(raw,month)
         for dest,payload in ((p,raw),(side,c)):
             tmp=dest.with_suffix(dest.suffix+'.tmp');tmp.write_bytes(payload);tmp.replace(dest)
-    return parse_month(raw,month),dict(month=month.isoformat(),file=name,sha256=expected)
+    rows=parse_month(raw,month);early=[r['end']-r['source_end'] for r in rows]
+    return rows,dict(month=month.isoformat(),file=name,sha256=expected,early_close_count=sum(x>0 for x in early),max_early_ms=max(early,default=0))
 def aggregate_4h(rows):
     if len(rows)%4:raise ValueError('incomplete 4h aggregation')
     out=[]

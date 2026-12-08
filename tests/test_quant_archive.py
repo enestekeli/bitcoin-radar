@@ -3,12 +3,12 @@ from datetime import date
 from pathlib import Path
 from quant_archive import ms,next_month,parse_month,aggregate_4h,checksum,digest,fetch_month,months
 from quant_lab import protocol,groups,calendar_years
-def archive(month,broken=False):
+def archive(month,broken=False,early_ms=0):
     t=ms(month);n=(ms(next_month(month))-t)//3600000;scale=1000 if month>=date(2025,1,1) else 1
     stream=io.StringIO();w=csv.writer(stream)
     for i in range(n):
         start=t+i*3600000
-        w.writerow([start*scale+(1 if broken and i==1 else 0),100,102,99,101,10,(start+3600000)*scale-1,1000,10,5,500,0])
+        w.writerow([start*scale+(1 if broken and i==1 else 0),100,102,99,101,10,(start+3600000-(early_ms if i==1 else 0))*scale-1,1000,10,5,500,0])
     out=io.BytesIO()
     with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('BTCUSDT-1h-'+month.strftime('%Y-%m')+'.csv',stream.getvalue())
     return out.getvalue()
@@ -36,3 +36,9 @@ class ArchiveTests(unittest.TestCase):
     def test_group_metrics(self):
         x=groups([dict(entry_regime='ranging',pnl=5,modeled_stop_risk=2)])
         self.assertEqual(x['ranging']['mean_r'],2.5)
+
+    def test_early_source_close_delays_signal(self):
+        d=date(2021,12,1);rows=parse_month(archive(d,early_ms=5637),d)
+        self.assertEqual(rows[1]['end']-rows[1]['source_end'],5637)
+        self.assertEqual(rows[1]['end'],rows[1]['t']+3600000-1)
+        with self.assertRaises(ValueError):parse_month(archive(d,early_ms=60001),d)
