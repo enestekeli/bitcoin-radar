@@ -42,6 +42,8 @@ class EconomicCalendar:
                 self.checked=now
                 try:self.events=parse_calendar(self.get(URL,raw=True),now);self.error=None
                 except Exception as e:self.events=[];self.error=type(e).__name__
-            events=[x for x in self.events if x['epoch']>=now-3600]
-            return dict(events=events,checked=self.checked,error=self.error,available=self.error is None,
+            from fomc import schedule
+            fed=schedule(now)
+            events=sorted([x for x in self.events if x['epoch']>=now-3600]+fed['events'],key=lambda x:x['epoch'])
+            return dict(events=events,checked=self.checked,error=self.error,available=self.error is None,fomc=fed,
                         imminent=[x for x in events if -900<=x['epoch']-now<=1800])

@@ -1,0 +1,3 @@
+# Optional macro expectation comparisons
+
+No automatic consensus source is configured. If you have lawful access to forecast and actual data, create a local macro_surprises.json file next to app.py. Each row needs indicator (CPI_MOM, CORE_CPI_MOM, PPI_MOM, PAYROLLS, UNEMPLOYMENT, FED_TARGET_UPPER), unit (percent except PAYROLLS uses thousand_jobs), release_at, expected_at, actual_at (ISO 8601 with timezone), expected and actual numeric values, expectation_source and actual_source HTTPS URLs. The expected observation must be before the release; actual must be at or after release, and not in the future. The program does not independently verify these values or infer price direction. Do not use revised forecasts as pre-release observations. Keep licensed data local.

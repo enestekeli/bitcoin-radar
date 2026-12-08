@@ -15,6 +15,8 @@ from liquidations import LiquidationStream
 from auto_paper import AutoPaper
 from etf import ETFCollector
 from news_reaction import ReactionResearch
+from macro_surprise import report as macro_report
+import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
 LIQ=LiquidationStream()
@@ -63,6 +65,9 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/backtest':
                 q=parse_qs(url.query)
                 result=run_research(get,q.get('interval',['15m'])[0],int(q.get('days',['14'])[0]))
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
+            elif url.path=='/api/macro-surprise':
+                result=macro_report(ROOT/'macro_surprises.json',time.time())
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/etf':
                 result=ETF.report()

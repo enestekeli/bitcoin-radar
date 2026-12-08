@@ -47,8 +47,8 @@ def synthesize(m,now_ms=None):
     cal=m.get('calendar') or {}
     cal_ok=cal.get('available') is True and 0<=now_ms/1000-cal.get('checked',0)<=900
     if not cal_ok:missing.add('economic calendar unavailable')
-    imminent=[x for x in cal.get('imminent',[]) if -900<=x['epoch']-now_ms/1000<=1800] if cal_ok else []
-    add('N2','BLS calendar','neutral' if cal_ok else 'unknown','Yaklaşan ekonomik veri açıklamaları',imminent=imminent)
+    imminent=[x for x in cal.get('imminent',[]) if -900<=x['epoch']-now_ms/1000<=1800] if cal_ok else [x for x in cal.get('imminent',[]) if x.get('source')=='Federal Reserve' and -900<=x['epoch']-now_ms/1000<=1800]
+    add('N2','BLS/FOMC calendar','neutral' if cal_ok else 'unknown','Yaklaşan ekonomik veri açıklamaları',imminent=imminent)
     for e in evidence:
         if e['id'] in ('T2','T3','L1','L2') and technical in ('bullish','bearish') and e['direction'] in ('bullish','bearish') and e['direction']!=technical:
             conflicts.append(dict(a='T1',b=e['id'],reason='Teknik eğilim ile '+e['source']+' ters yönde'))
