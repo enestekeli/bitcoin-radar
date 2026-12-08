@@ -43,6 +43,9 @@ def market(mode,live=None,collector=None,calendar=None):
     if mode not in MODES:raise ValueError('invalid mode')
     frames=[]; news=[]; missing=[]; book=None; futures_context=None; source_status={}
     from derivatives import fetch as fetch_futures
+    from venues import collect as collect_venues
+    from oi_history import fetch as fetch_oi
+    venue_context=None;oi_context=None
     def frame(i):return analyze(parse_klines(get(BINANCE+'klines',{'symbol':'BTCUSDT','interval':i,'limit':251})),i)
     def depth():
         d=depth_metrics(get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':500}))
@@ -52,6 +55,8 @@ def market(mode,live=None,collector=None,calendar=None):
         futures={ex.submit(frame,i):('frame',i) for i in MODES[mode]}
         futures[ex.submit(depth)]=('book','depth')
         futures[ex.submit(fetch_futures,get)]=('futures','derivatives')
+        futures[ex.submit(collect_venues,get)]=('venues','venue_quotes')
+        futures[ex.submit(fetch_oi,get)]=('oi','oi_history')
         if collector is None:
             for name,url in FEEDS.items():futures[ex.submit(rss,name,url)]=('news',name)
         for f in as_completed(futures):
@@ -61,6 +66,8 @@ def market(mode,live=None,collector=None,calendar=None):
                 if kind=='frame':frames.append(value)
                 elif kind=='book':book=value
                 elif kind=='futures':futures_context=value
+                elif kind=='venues':venue_context=value
+                elif kind=='oi':oi_context=value
                 else:news.extend(value)
             except Exception as e:missing.append(name+': '+type(e).__name__);source_status[name]='unavailable'
     if not frames:return dict(error='Mum verisine ulaşılamadı',missing=missing)
@@ -68,6 +75,7 @@ def market(mode,live=None,collector=None,calendar=None):
     except ValueError as e:return dict(error=str(e),missing=missing)
     if book and int(time.time()*1000)-book['received_ms']>10000:
         missing.append('stale depth snapshot');book=None
+    if venue_context and venue_context['errors']:source_status['venue_quotes']='partial'
     live_data=live.report() if live else {'status':'disabled','book':None,'flow':None}
     if live_data['book']:
         book=live_data['book'];source_status['live_depth']='ok'
@@ -94,6 +102,7 @@ def market(mode,live=None,collector=None,calendar=None):
         if risk['level']!='incomplete':risk['level']='high' if risk['score']>=60 else 'medium' if risk['score']>=30 else 'low'
     result=dict(news_context=news_context,calendar=calendar_context,as_of=datetime.now(timezone.utc).isoformat(),mode=mode,selected=chosen,selection=frame_rank(frames,mode),frames=[{k:v for k,v in f.items() if k not in ('candles','ema')} for f in sorted(frames,key=lambda f:MODES[mode].index(f['interval']))],depth=book,news=news,risk=risk,missing=missing,source_status=source_status,live_status=live_data['status'],flow=flow,derivatives=futures_context,scenarios=scenario_geometry(chosen))
     from fusion import synthesize
+    result['venues']=venue_context;result['oi_history']=oi_context
     result['analysis']=synthesize(result)
     return result
 

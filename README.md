@@ -1,4 +1,4 @@
-# Bitcoin Radar v0.8
+# Bitcoin Radar v0.9
 Read-only BTCUSDT spot research prototype. Python 3.10+, websocket-client dependency for live public market data. No API keys or orders.
 
 Run:
@@ -38,3 +38,5 @@ Local manual paper trading: persistent virtual 10,000 USDT account, read-only li
 Fusion v0.8: deterministic evidence IDs, source-specific freshness checks, higher-timeframe, structure, order book and executed flow comparison, neutral news/funding context, caution/insufficient-data gates, selected timeframe rationale and Turkish report. The evidence is correlated; no probability, validated prediction or causal claim. No automatic orders. Existing risk remains authoritative; fusion is stricter about missing inputs.
 
 Analysis history persists the first report per mode/selected interval/closed candle in SQLite for 90 days, with a later exact candle-close observation when the same interval is selected and the required candle is still available. Missing outcomes remain null; reference-to-close change is not trade PnL or accuracy. Optional local Ollama explanation: install/run Ollama, pull a model yourself, set BITCOIN_RADAR_OLLAMA_MODEL to its installed model name, restart app, click the explanation button. Local fixed loopback API only; no API keys, external headline text, tools or execution. The LLM output is unverified and cannot modify deterministic scores or gates. Disabled by default; integration tested with a mocked transport, actual model runtime unverified.
+
+Additional venues: Binance, OKX and Bybit BTC/USDT spot REST quote comparison with strict instrument checks, receipt/exchange timestamp distinction and bounded collection skew. Not an executable consolidated order book. Binance USD-M OI history uses 5-minute quantity samples for 5m/15m/1h/4h percent changes; stale/gapped inputs rejected. Secondary data is shown as context; missing OI history enters existing missing-data gates, cross-venue dispersion is not a calibrated risk factor. Docs: https://www.okx.com/docs-v5/en/ ; https://bybit-exchange.github.io/docs/v5/market/tickers ; https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Open-Interest-Statistics
