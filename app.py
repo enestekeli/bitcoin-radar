@@ -2,7 +2,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 import json
-from sources import market,meme_scan,get,BINANCE
+from sources import market,meme_scan,get,BINANCE,MARKET_CACHE
 from live import LiveMarket
 from news import NewsCollector
 from economic import EconomicCalendar
@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/cache-stats':
+                data=json.dumps(MARKET_CACHE.stats(),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/depth-history':
                 q=parse_qs(url.query);result=DEPTH_HISTORY.report(int(q.get('minutes',['30'])[0])) if DEPTH_HISTORY else {'status':'empty','samples':[]}
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200

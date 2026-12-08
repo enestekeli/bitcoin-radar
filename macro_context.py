@@ -46,9 +46,9 @@ class MacroContext:
     def __init__(self,get,root,clock=time.time):
         self.get=get;self.root=Path(root);self.clock=clock;self.lock=threading.Lock();self.cached=None;self.checked=None
     def peek(self):
-        with self.lock:
-            if self.cached is None:return {'status':'not_loaded'}
-            return self._report()
+        # Publication replaces the whole dict; do not block market analysis on HTTP.
+        if self.cached is None:return {'status':'not_loaded'}
+        return self._report()
     def _report(self):
         now=self.clock();r=dict(self.cached)
         if now-r['checked']>1800:r['status']='stale'

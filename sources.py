@@ -4,7 +4,9 @@ from urllib.parse import urlencode,quote
 from email.utils import parsedate_to_datetime
 from datetime import datetime,timezone
 import json,xml.etree.ElementTree as ET,time,re
-from engine import MODES, parse_klines, analyze, choose_frame, frame_rank, depth_metrics, risk_report
+from engine import MODES, INTERVALS, parse_klines, analyze, choose_frame, frame_rank, depth_metrics, risk_report
+from data_cache import DataCache
+MARKET_CACHE=DataCache()
 BINANCE='https://data-api.binance.vision/api/v3/'
 DEX='https://api.dexscreener.com/'
 FEEDS={'Federal Reserve':'https://www.federalreserve.gov/feeds/press_all.xml','Cointelegraph':'https://cointelegraph.com/rss'}
@@ -46,17 +48,23 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
     from venues import collect as collect_venues
     from oi_history import fetch as fetch_oi
     venue_context=None;oi_context=None
-    def frame(i):return analyze(parse_klines(get(BINANCE+'klines',{'symbol':'BTCUSDT','interval':i,'limit':251})),i)
+    def frame(i):
+        # Closed-bar analysis reused briefly, never across the expected candle boundary.
+        step=INTERVALS[i];now=time.time();boundary=int(now)//step
+        key=('frame',i,boundary)
+        value=MARKET_CACHE.get(key,min(30,max(1,(boundary+1)*step-now)),lambda:analyze(parse_klines(get(BINANCE+'klines',{'symbol':'BTCUSDT','interval':i,'limit':251})),i))
+        if not 0<int(time.time()*1000)-value['last_close_ms']<=step*1500:raise ValueError('cached candle stale')
+        return value
     def depth():
         d=depth_metrics(get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':500}))
         d['received_ms']=int(time.time()*1000)
         return d
     with ThreadPoolExecutor(max_workers=8) as ex:
         futures={ex.submit(frame,i):('frame',i) for i in MODES[mode]}
-        futures[ex.submit(depth)]=('book','depth')
-        futures[ex.submit(fetch_futures,get)]=('futures','derivatives')
+        if not live or not live.report().get('book'):futures[ex.submit(depth)]=('book','depth')
+        futures[ex.submit(MARKET_CACHE.get,('derivatives',),10,lambda:fetch_futures(get))]=('futures','derivatives')
         futures[ex.submit(collect_venues,get)]=('venues','venue_quotes')
-        futures[ex.submit(fetch_oi,get)]=('oi','oi_history')
+        futures[ex.submit(MARKET_CACHE.get,('oi',),30,lambda:fetch_oi(get))]=('oi','oi_history')
         if collector is None:
             for name,url in FEEDS.items():futures[ex.submit(rss,name,url)]=('news',name)
         for f in as_completed(futures):
@@ -69,21 +77,11 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
                 elif kind=='venues':venue_context=value
                 elif kind=='oi':oi_context=value
                 else:news.extend(value)
-            except Exception as e:missing.append(name+': '+type(e).__name__);source_status[name]='unavailable'
+            except Exception as e:missing.append(name+': '+(str(e) if type(e).__name__=='CachedFailure' else type(e).__name__));source_status[name]='unavailable'
     if not frames:return dict(error='Mum verisine ulaşılamadı',missing=missing)
     try:chosen=choose_frame(frames,mode)
     except ValueError as e:return dict(error=str(e),missing=missing)
-    if book and int(time.time()*1000)-book['received_ms']>10000:
-        missing.append('stale depth snapshot');book=None
     if venue_context and venue_context['errors']:source_status['venue_quotes']='partial'
-    live_data=live.report() if live else {'status':'disabled','book':None,'flow':None}
-    if live_data['book']:
-        book=live_data['book'];source_status['live_depth']='ok'
-    else:
-        missing.append('live depth '+live_data['status']);source_status['live_depth']='unavailable'
-    flow=live_data['flow']
-    if not flow or not flow['windows'].get('60',{}).get('complete'):
-        missing.append('60s trade flow incomplete')
     news_context=collector.report() if collector else None
     if news_context:
         news=news_context['news']
@@ -91,6 +89,16 @@ def market(mode,live=None,collector=None,calendar=None,macro=None):
         source_status.update({s:'unavailable' if s in news_context['missing'] else 'ok' for s in news_context['source_status']})
     calendar_context=calendar.report() if calendar else None
     if calendar_context and not calendar_context['available']:missing.append('economic calendar unavailable')
+    if book and not 0<=int(time.time()*1000)-book['received_ms']<=10000:
+        missing.append('stale depth snapshot');book=None
+    # Acquire live state after slower news/calendar work, not before it.
+    live_data=live.report() if live else {'status':'disabled','book':None,'flow':None}
+    if live_data['book']:
+        book=live_data['book'];source_status['live_depth']='ok'
+    else:
+        missing.append('live depth '+live_data['status']);source_status['live_depth']='unavailable'
+    flow=live_data['flow']
+    if not flow or not flow['windows'].get('60',{}).get('complete'):missing.append('60s trade flow incomplete')
     news.sort(key=lambda n:n['age_hours'])
     unique={}
     for n in news:unique.setdefault(n['title'].casefold().strip(),n)
