@@ -17,7 +17,9 @@ class Config:
     initial_cash:float=10000.
     strategy:str='trend'
     risk_fraction:float|None=None
+    trailing:bool=False
     def validate(self):
+        if type(self.trailing) is not bool:raise ValueError('invalid trailing setting')
         if self.strategy not in STRATEGIES:raise ValueError('invalid strategy')
         if self.risk_fraction is not None and (not isfinite(self.risk_fraction) or not 0<self.risk_fraction<=.02):raise ValueError('invalid risk fraction')
         if type(self.fast) is not int or type(self.slow) is not int or not 2<=self.fast<self.slow<=200:raise ValueError('invalid EMA periods')
@@ -68,7 +70,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         nonlocal cash,pos
         price=raw*(1-slip);gross=pos['qty']*price;exit_fee=gross*fee;cash+=gross-exit_fee
         trades.append(dict(entry_t=pos['t'],signal_t=pos['signal_t'],exit_t=t,entry=pos['price'],exit=price,qty=pos['qty'],
-                           pnl=gross-exit_fee-pos['cost'],fees=pos['fee']+exit_fee,reason=reason,strategy=pos['strategy'],entry_regime=pos['regime'],modeled_stop_risk=pos['modeled_stop_risk']));pos=None
+                           pnl=gross-exit_fee-pos['cost'],fees=pos['fee']+exit_fee,reason=reason,strategy=pos['strategy'],entry_regime=pos['regime'],modeled_stop_risk=pos['modeled_stop_risk'],initial_stop=pos['initial_stop'],final_stop=pos['stop'],trailing_active=pos['trailing_active']));pos=None
     for i in range(start,end):
         row=rows[i];prev=rows[i-1]
         # Signals observed at previous bar close; execute no earlier than next open.
@@ -79,7 +81,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         down=policy(rows,i-1,fast,slow,atr,rs,pos['strategy'])['exit'] if pos else False
         had_position=pos is not None
         if pos:
-            if row['o']<=pos['stop']:exit_trade(row['o'],row['t'],'gap_stop')
+            if row['o']<=pos['stop']:exit_trade(row['o'],row['t'],'gap_trailing_stop' if pos['trailing_active'] else 'gap_stop')
             elif row['o']>=pos['target']:exit_trade(pos['target'],row['t'],'gap_target_conservative')
             elif down:exit_trade(row['o'],row['t'],'policy_exit')
         if not had_position and up and atr[i-1]>0:
@@ -89,11 +91,20 @@ def replay(rows,interval,config=Config(),start=200,end=None):
                 if budget>0:
                     qty=budget/(price*(1+fee));entry_fee=qty*price*fee
                     modeled_risk=budget-qty*(price-distance)*(1-slip)*(1-fee)
-                    cash-=budget;pos=dict(t=row['t'],signal_t=prev['end'],price=price,qty=qty,fee=entry_fee,cost=budget,stop=price-distance,target=price+distance*config.reward_multiple,strategy=decision['strategy'],regime=decision['regime'],modeled_stop_risk=modeled_risk)
+                    cash-=budget;pos=dict(t=row['t'],signal_t=prev['end'],price=price,qty=qty,fee=entry_fee,cost=budget,stop=price-distance,target=price+distance*config.reward_multiple,strategy=decision['strategy'],regime=decision['regime'],modeled_stop_risk=modeled_risk,initial_stop=price-distance,distance=distance,peak=price,trailing_active=False)
         if pos:
             # OHLC cannot resolve intrabar ordering: stop wins when both are touched.
-            if row['l']<=pos['stop']:exit_trade(pos['stop'],row['t'],'stop_ambiguous' if row['h']>=pos['target'] else 'stop')
+            if row['l']<=pos['stop']:
+                reason='stop_ambiguous' if row['h']>=pos['target'] else 'trailing_stop' if pos['trailing_active'] else 'stop'
+                exit_trade(pos['stop'],row['t'],reason)
             elif row['h']>=pos['target']:exit_trade(pos['target'],row['t'],'target')
+        # Only a completed bar's CLOSE can ratchet the stop for the next bar.
+        # Never use a bar's high to retroactively trigger a new stop on its low.
+        if pos and config.trailing:
+            pos['peak']=max(pos['peak'],row['c'])
+            if pos['peak']>=pos['price']+pos['distance']:
+                pos['trailing_active']=True
+                pos['stop']=max(pos['stop'],pos['peak']-pos['distance'])
         if i==end-1 and pos:exit_trade(row['c'],row['end'],'end_of_window')
         marked=cash+(pos['qty']*row['c']*(1-slip)*(1-fee) if pos else 0)
         equity.append(dict(t=row['end'],equity=marked))
@@ -101,7 +112,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
     first=rows[start]['o']*(1+slip);last=rows[end-1]['c']*(1-slip)
     metrics['buy_hold_return_pct']=(last*(1-fee)/(first*(1+fee))-1)*100
     return dict(interval=interval,config=asdict(config),metrics=metrics,trades=trades,equity=equity,
-                start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],regime_counts=regime_counts,strategy_counts=strategy_counts,scope='Closed candle policy, long/flat spot only; no historical news/order book/funding replay. Modeled stop loss is not a bound on gap losses.')
+                start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],regime_counts=regime_counts,strategy_counts=strategy_counts,scope='Closed candle policy, long/flat spot only; no historical news/order book/funding replay. Trailing mode ratchets from closed-bar closes for the following bar, not tick replay. Modeled stop loss is not a bound on gap losses.')
 
 def walk_forward(rows,interval,configs,train_bars,test_bars,start=200,abstain_on_insufficient=False):
     if not configs or len(configs)>8 or train_bars<50 or test_bars<20:raise ValueError('invalid fold sizes')

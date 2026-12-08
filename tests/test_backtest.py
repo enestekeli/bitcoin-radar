@@ -44,3 +44,29 @@ class HistoricalTests(unittest.TestCase):
         self.assertEqual(len(x),1002)
     def test_missing(self):
         with self.assertRaises(ValueError):historical(lambda *a:[],'5m',0,STEP,now_ms=STEP)
+
+class TrailingReplayTests(unittest.TestCase):
+    def test_next_bar_ratchet(self):
+        r=rows(203)
+        # Initial entry at 120, distance 4; first close 125 activates stop at 121.
+        r[200].update(o=120,h=126,l=119,c=125)
+        r[201].update(o=125,h=126,l=120,c=122)
+        r[202].update(o=122,h=123,l=121,c=122)
+        c=Config(trailing=True,fee_bps=0,slippage_bps=0)
+        x=replay(r,'5m',c)['trades'][0]
+        self.assertEqual(x['reason'],'trailing_stop')
+        self.assertEqual(x['exit_t'],r[201]['t'])
+        self.assertAlmostEqual(x['exit'],121)
+        self.assertEqual(replay(r,'5m',Config(fee_bps=0,slippage_bps=0))['trades'][0]['reason'],'end_of_window')
+    def test_high_alone_no_activation(self):
+        r=rows(201);r[200].update(o=120,h=126,l=119,c=120)
+        t=replay(r,'5m',Config(trailing=True,fee_bps=0,slippage_bps=0))['trades'][0]
+        self.assertFalse(t['trailing_active'])
+        self.assertEqual(t['initial_stop'],t['final_stop'])
+    def test_stop_priority_unchanged(self):
+        r=rows(201);r[200].update(h=200,l=50)
+        self.assertEqual(replay(r,'5m',Config(trailing=True))['trades'][0]['reason'],'stop_ambiguous')
+    def test_gap_trailing(self):
+        r=rows(202);r[200].update(o=120,h=126,l=119,c=125);r[201].update(o=119,h=120,l=118,c=119)
+        t=replay(r,'5m',Config(trailing=True,fee_bps=0,slippage_bps=0))['trades'][0]
+        self.assertEqual(t['reason'],'gap_trailing_stop');self.assertEqual(t['exit'],119)

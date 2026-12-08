@@ -44,14 +44,14 @@ def compare_periods(get,days=14,now_ms=None):
                     caveat='Same historical range and fixed reference strategy. In-sample comparison, not a validated timeframe recommendation.')
     finally:LOCK.release()
 
-def compare_strategies(get,interval='15m',days=30,risk_fraction=.005,now_ms=None):
+def compare_strategies(get,interval='15m',days=30,risk_fraction=.005,now_ms=None,trailing=False):
     from strategies import STRATEGIES
     if interval not in SUPPORTED or not 7<=days<=30:raise ValueError('invalid interval/days')
     if not LOCK.acquire(blocking=False):raise RuntimeError('replay busy')
     try:
         step=INTERVALS[interval]*1000;now=int(time.time()*1000) if now_ms is None else now_ms
         end=now//step*step;start=end-days*86400000
-        grid=[Config(strategy=k,risk_fraction=risk_fraction) for k in STRATEGIES]
+        grid=[Config(strategy=k,risk_fraction=risk_fraction,trailing=trailing) for k in STRATEGIES]
         for c in grid:c.validate()
         rows=historical(get,interval,start-200*step,end,now_ms=now)
         results=[]
@@ -78,6 +78,28 @@ def compare_strategies(get,interval='15m',days=30,risk_fraction=.005,now_ms=None
         wf['fixed_benchmarks']=benchmarks
         wf['abstained_folds']=sum(f['abstained'] for f in wf['folds'])
         wf.pop('equity')
-        return dict(interval=interval,start_ms=start,end_ms=end-1,risk_fraction=risk_fraction,results=results,walk_forward=wf,
+        return dict(interval=interval,start_ms=start,end_ms=end-1,risk_fraction=risk_fraction,trailing=trailing,results=results,walk_forward=wf,
                     scope='Identical historical windows/cost assumptions; full-window results are in-sample comparisons. Walk-forward selects only on earlier data; fewer than three training trades for every candidate means a flat fold. Fixed-policy benchmarks use the same held-out dates and forced-flat boundaries. No profitability or calibration claim.')
+    finally:LOCK.release()
+
+def compare_stops(get,interval='15m',days=14,risk_fraction=.005,now_ms=None):
+    """Paired fixed/close-ratcheted replay; identical dates, costs, strategy and risk."""
+    if interval not in SUPPORTED or not 7<=days<=30:raise ValueError('invalid interval/days')
+    if not LOCK.acquire(blocking=False):raise RuntimeError('replay busy')
+    try:
+        step=INTERVALS[interval]*1000;now=int(time.time()*1000) if now_ms is None else now_ms
+        end=now//step*step;start=end-days*86400000
+        rows=historical(get,interval,start-200*step,end,now_ms=now)
+        from strategies import STRATEGIES
+        result=[]
+        for kind in STRATEGIES:
+            pair=[]
+            for trailing in (False,True):
+                r=replay(rows,interval,Config(strategy=kind,risk_fraction=risk_fraction,trailing=trailing))
+                counts={}
+                for t in r['trades']:counts[t['reason']]=counts.get(t['reason'],0)+1
+                pair.append(dict(trailing=trailing,metrics=r['metrics'],exit_counts=counts))
+            result.append(dict(strategy=kind,fixed=pair[0],trailing=pair[1]))
+        return dict(interval=interval,start_ms=start,end_ms=end-1,results=result,
+                    scope='Paired in-sample research, same costs and risk. Trailing ratchets only at closed candle closes, effective next bar; live 2-second sampled bid is not reconstructed. No profitability claim.')
     finally:LOCK.release()

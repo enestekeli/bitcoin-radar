@@ -7,7 +7,7 @@ from live import LiveMarket
 from news import NewsCollector
 from economic import EconomicCalendar
 from memes import MemeRadar
-from research import run_research,compare_periods,compare_strategies
+from research import run_research,compare_periods,compare_strategies,compare_stops
 from paper import PaperLedger
 from analysis_history import AnalysisHistory
 from llm_explain import explain
@@ -79,6 +79,10 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/paper':
                 result=PAPER.report(LIVE.report()) if PAPER else {'error':'not started'}
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200 if PAPER else 503
+            elif url.path=='/api/stop-compare':
+                q=parse_qs(url.query)
+                result=compare_stops(get,q.get('interval',['15m'])[0],int(q.get('days',['14'])[0]),float(q.get('risk_fraction',['0.005'])[0]))
+                data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/strategy-compare':
                 q=parse_qs(url.query)
                 result=compare_strategies(get,q.get('interval',['15m'])[0],int(q.get('days',['30'])[0]),float(q.get('risk_fraction',['0.005'])[0]))
