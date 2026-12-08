@@ -19,6 +19,7 @@ from launch_research import LaunchResearch
 from macro_surprise import report as macro_report
 from macro_context import MacroContext
 from watchlist import Watchlist
+from depth_history import DepthHistory
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -30,6 +31,7 @@ PAPER=None
 HISTORY=None
 AUTO=None
 WATCH=None
+DEPTH_HISTORY=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
@@ -42,6 +44,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/depth-history':
+                q=parse_qs(url.query);result=DEPTH_HISTORY.report(int(q.get('minutes',['30'])[0])) if DEPTH_HISTORY else {'status':'empty','samples':[]}
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/watchlist':
                 result=WATCH.report(MEMES) if WATCH else {'items':[],'scope':'not started'}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -139,6 +144,7 @@ if __name__=='__main__':
     HISTORY=AnalysisHistory(ROOT/'analysis.sqlite3')
     WATCH=Watchlist(ROOT/'watchlist.sqlite3')
     LIVE.start();LIQ.start()
+    DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     def auto_market():
         result=market('auto',LIVE,NEWS,CAL,MACRO)
         if 'analysis' in result:
@@ -149,4 +155,4 @@ if __name__=='__main__':
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
     finally:
-        AUTO.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        AUTO.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

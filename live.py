@@ -5,6 +5,7 @@ from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
 from volume_profile import profile
 from walls import WallTracker
+from depth_history import buckets as heatmap_buckets
 
 URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade'
 
@@ -36,6 +37,7 @@ class LiveMarket:
             book.update(bids=[[float(p),float(self.book.bids[p])] for p in sorted(self.book.bids,reverse=True)[:20]],
                         asks=[[float(p),float(self.book.asks[p])] for p in sorted(self.book.asks)[:20]],
                         type='WebSocket synchronized spot book',received_ms=int(time.time()*1000))
+            book['heatmap']=heatmap_buckets(self.book.bids,self.book.asks,book['mid'],book['band_covered'])
             book['liquidity_walls']=self.walls.update(self.book.bids,self.book.asks,book['band_covered'])
         except ResyncRequired:
             self.walls.reset();book=None
