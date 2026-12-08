@@ -28,7 +28,7 @@ def parse_month(raw,month):
         if len(names)!=1 or names[0].filename!='BTCUSDT-1h-'+month.strftime('%Y-%m')+'.csv' or names[0].file_size>2_000_000:raise ValueError('unexpected archive member')
         with z.open(names[0]) as f:source=list(csv.reader(io.TextIOWrapper(f,encoding='utf-8-sig')))
     if source and source[0][0].lower() in ('open_time','open time','opentime'):source.pop(0)
-    if len(source)!=(end-start)//step:raise ValueError('monthly coverage mismatch')
+    if len(source)!=(end-start)//step:raise ValueError(f'{month}: monthly coverage mismatch {len(source)} vs {(end-start)//step}')
     normalized=[]
     for i,row in enumerate(source):
         if len(row)!=12:raise ValueError('invalid archive schema')
@@ -36,7 +36,7 @@ def parse_month(raw,month):
         if month>=date(2025,1,1):
             if t!=expected*1000 or e!=(expected+step)*1000-1:raise ValueError('microsecond timestamp mismatch')
             t//=1000;e//=1000
-        if t!=expected or e!=expected+step-1:raise ValueError('timestamp gap/duplicate')
+        if t!=expected or e!=expected+step-1:raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{expected+step-1}')
         row[0]=t;row[6]=e;normalized.append(row)
     return parse_klines(normalized,now=end)
 def fetch_month(month,root,get=read):

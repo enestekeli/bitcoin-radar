@@ -28,6 +28,7 @@ from system_log import configure as configure_log,event as log_event
 from alerts import AlertStore,AlertWorker,Telegram
 from risk_monitor import RiskMonitor
 from runtime_metrics import METRICS,measured
+from opportunities import OpportunityLog
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -42,6 +43,7 @@ WATCH=None
 DEPTH_HISTORY=None
 ALERTS=None
 RISK_MONITOR=None
+OPPORTUNITIES=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
@@ -59,6 +61,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/opportunities':
+                result=OPPORTUNITIES.report() if OPPORTUNITIES else {'items':[],'counts':[]}
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/runtime':
                 result=METRICS.report();result['cache']=MARKET_CACHE.stats()
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -188,12 +193,14 @@ if __name__=='__main__':
     WATCH_SECURITY=WatchSecurity(WATCH,get,alerts=ALERTS);WATCH_SECURITY.start()
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
+    OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
     def auto_market():
         try:result=market('auto',LIVE,NEWS,CAL,MACRO)
         except Exception as e:
             try:RISK_MONITOR.observe({})
             except Exception as alert_error:log_event('btc_risk','observe_failed',type(alert_error).__name__)
             raise
+        if AUTO is not None and not AUTO.enabled:AUTO.audit(result,dict(state='shadow_only',reason='auto paper disabled'))
         try:RISK_MONITOR.observe(result)
         except Exception as e:log_event('btc_risk','observe_failed',type(e).__name__)
         if 'analysis' in result:
@@ -201,7 +208,7 @@ if __name__=='__main__':
             except Exception:pass
         return result
     RISK_MONITOR=RiskMonitor(ALERTS,auto_market)
-    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1',limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'));AUTO.start()
+    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1',limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'),opportunities=OPPORTUNITIES);AUTO.start()
     if not AUTO.enabled:RISK_MONITOR.start()
     try:
         print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()

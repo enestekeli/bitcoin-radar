@@ -17,7 +17,8 @@ class CostTests(unittest.TestCase):
         with self.assertRaises(ValueError):geometry(100,101,1,2)
     def test_replay_filter(self):
         r=rows(205)
-        a=replay(r,'5m',Config(min_target_cost_multiple=20))
+        for x in r:x.update(h=x['c']+.05,l=x['c']-.05)
+        a=replay(r,'5m',Config(min_target_cost_multiple=4))
         self.assertGreater(a['metrics']['cost_rejections'],0)
         self.assertEqual(a['metrics']['trade_count'],0)
         self.assertGreater(replay(r,'5m')['metrics']['trade_count'],0)

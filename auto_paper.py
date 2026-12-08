@@ -16,8 +16,8 @@ def fresh_analysis(m,now):
     a=m.get('analysis') or {}
     return bool(a and 0<=now-a.get('as_of_ms',0)/1000<=5)
 class AutoPaper:
-    def __init__(self,path,market_fetch,live_fetch,enabled=False,clock=time.time,interval=60,limits=Limits()):
-        self.ledger=PaperLedger(path,clock=clock);self.limits=limits
+    def __init__(self,path,market_fetch,live_fetch,enabled=False,clock=time.time,interval=60,limits=Limits(),opportunities=None):
+        self.ledger=PaperLedger(path,clock=clock);self.limits=limits;self.opportunities=opportunities
         self.market_fetch=market_fetch;self.live_fetch=live_fetch;self.enabled=enabled
         self.clock=clock;self.interval=interval;self.stop_event=threading.Event();self.thread=None;self.monitor=None
         self.lock=threading.Lock();self.action_lock=threading.Lock();self.last=dict(state='idle' if enabled else 'disabled')
@@ -55,6 +55,15 @@ class AutoPaper:
         fill=self.ledger.place('sell',0,id,live,exit_reason=reason)
         return dict(state='virtual_fill',side='sell',reason=reason,fill=fill)
     def evaluate(self,m):
+        try:result=self._evaluate(m)
+        except Exception as e:
+            self.audit(m,dict(state='error',reason=type(e).__name__));raise
+        self.audit(m,result);return result
+    def audit(self,m,result):
+        if self.opportunities:
+            try:self.opportunities.record(m,result,self.limits,self.live_fetch())
+            except Exception as e:log_event('opportunities','record_failed',type(e).__name__)
+    def _evaluate(self,m):
         with self.action_lock:
             if self.stop_event.is_set():return dict(state='skip',reason='stopping')
             live=self.live_fetch();account=self.ledger.report(live)
