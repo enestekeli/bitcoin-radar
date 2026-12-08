@@ -34,3 +34,7 @@ class NewsTests(unittest.TestCase):
     def test_calendar_floating(self):
         raw=b'BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Consumer Price Index\nDTSTART:20261209T083000\nEND:VEVENT\nEND:VCALENDAR'
         self.assertEqual(parse_calendar(raw,NOW),[])
+
+    def test_bls_hyphen_timezone(self):
+        raw=b'BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Consumer Price Index\nDTSTART;TZID=US-Eastern:20261210T083000\nEND:VEVENT\nEND:VCALENDAR'
+        self.assertEqual(parse_calendar(raw,NOW)[0]['time'],'2026-12-10T13:30:00+00:00')

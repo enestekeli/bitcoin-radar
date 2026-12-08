@@ -24,7 +24,7 @@ def parse_calendar(raw,now):
             dt=datetime.strptime(value,'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
         elif 'TZID=' in key and 'T' in value:
             zone=key.split('TZID=',1)[1].split(';')[0].strip('"')
-            if zone in ('Eastern Standard Time','US/Eastern'):zone='America/New_York'
+            if zone in ('Eastern Standard Time','US/Eastern','US-Eastern'):zone='America/New_York'
             dt=datetime.strptime(value,'%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo(zone))
         else:continue # no guessing floating or all-day times
         ts=dt.timestamp()

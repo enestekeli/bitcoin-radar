@@ -1,5 +1,6 @@
 """New-pool research, explicit uncertainty and separate observed risk/activity."""
 import math,re,time,sqlite3,json,threading
+from holders import snapshot as holder_snapshot,compare as compare_holders
 from datetime import datetime,timezone
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import quote
@@ -9,11 +10,11 @@ GO='https://api.gopluslabs.io/api/v1/'
 NETWORKS={'solana':'solana','base':'base','ethereum':'eth','bsc':'bsc'}
 CHAIN_IDS={'base':'8453','ethereum':'1','bsc':'56'}
 
-def number(value,minimum=0,maximum=float('inf')):
+def number(value,minimum=0,maximum=1e18):
     if isinstance(value,bool):return None
     try:x=float(value)
     except (TypeError,ValueError,OverflowError):return None
-    return x if math.isfinite(x) and minimum<=x<=maximum else None
+    return x if math.isfinite(x) and minimum<=x<=maximum and (x==0 or abs(x)>=1e-30) else None
 
 def address(chain,value):
     if not isinstance(value,str):return None
@@ -50,6 +51,7 @@ def pool_candidates(raw,chain,now):
 
 def flag_value(v):
     if isinstance(v,dict):v=v.get('status')
+    if type(v) not in (str,int,bool):return None
     if v in ('1',1,True):return True
     if v in ('0',0,False):return False
     return None
@@ -98,7 +100,7 @@ def security_assessment(chain,raw):
         coverage=known/(len(rules)+(0 if chain=='solana' else 3)),flags=flags,unknown=unknown,
         holder_count=holder_count,creator_share=creator_share,reported_top_holder_share=top_share,
         reported_lp_locked_share=reported_lock,lp_lock_scope='provider reported top holders; pool identity and lock expiry not verified',
-        provider='GoPlus',caveat='Observed flags only; zero is not proof of safety. No sale simulation or independent audit.')
+        holders=holder_snapshot(chain,raw,address),provider='GoPlus',caveat='Observed flags only; zero is not proof of safety. No sale simulation or independent audit.')
 
 def fetch_security(get,chain,token):
     endpoint=GO+('solana/token_security' if chain=='solana' else 'token_security/'+CHAIN_IDS[chain])
@@ -140,7 +142,6 @@ class MemeRadar:
         while not self.stop_event.is_set():
             try:
                 self.scan()
-                with self.status_lock:self.error=None
             except Exception as e:
                 with self.status_lock:self.error=type(e).__name__
             if self.stop_event.wait(300):break
@@ -169,6 +170,9 @@ class MemeRadar:
                     chain=jobs[f]
                     try:candidates.extend(pool_candidates(f.result(),chain,now))
                     except Exception as e:failures.append(chain+': '+type(e).__name__)
+            if len(failures)==len(NETWORKS):
+                with self.status_lock:self.error='all discovery sources failed'
+                return self.report()
             # Group exact chain/address, keep the most liquid observed pool; preserve pool count.
             groups={}
             for c in candidates:groups.setdefault((c['chain'],c['address']),[]).append(c)
@@ -194,9 +198,10 @@ class MemeRadar:
             with self.db() as db:
                 for c in candidates:
                     previous=db.execute('SELECT observed,payload FROM samples WHERE chain=? AND pool=? ORDER BY observed DESC LIMIT 1',(c['chain'],c['pool'])).fetchone()
-                    c['history']=None
+                    c['history']=None;c['holder_changes']=None
                     if previous:
                         old=json.loads(previous[1]);old_liq=old.get('liquidity');new_liq=c['liquidity'];old_price=old.get('price_usd');new_price=c['price_usd']
+                        c['holder_changes']=compare_holders(old.get('security',{}).get('holders'),c['security'].get('holders',{}))
                         c['history']=dict(elapsed_seconds=max(0,now-previous[0]),
                             liquidity_change_pct=(new_liq/old_liq-1)*100 if old_liq and new_liq is not None else None,
                             price_change_pct=(new_price/old_price-1)*100 if old_price and new_price is not None else None)

@@ -51,3 +51,21 @@ class MemeTests(unittest.TestCase):
             with self.assertRaises(ValueError):m.history('bad',A)
     def test_provider_missing(self):
         with self.assertRaises(ValueError):fetch_security(lambda *a:{'code':0},'ethereum',A)
+
+    def test_all_discovery_failed_preserves_last(self):
+        now=[NOW];broken=[False]
+        def get(url,p):
+            if broken[0]:raise OSError()
+            return pools() if '/eth/' in url else {'data':[]}
+        with tempfile.TemporaryDirectory() as d:
+            r=MemeRadar(get,Path(d)/'m.db',clock=lambda:now[0],security_limit=0)
+            r.scan();last=r.report()['as_of'];broken[0]=True;now[0]+=301
+            x=r.scan();self.assertEqual(x['status'],'stale');self.assertEqual(x['as_of'],last)
+    def test_initial_failure(self):
+        def bad(*a):raise OSError()
+        with tempfile.TemporaryDirectory() as d:
+            r=MemeRadar(bad,Path(d)/'m.db',clock=lambda:NOW)
+            self.assertEqual(r.scan()['status'],'unavailable')
+    def test_extreme_number(self):
+        self.assertIsNone(number('1e300'));self.assertIsNone(number('1e-300'))
+    def test_float_flag_rejected(self):self.assertIsNone(flag_value(1.0))
