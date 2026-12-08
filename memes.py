@@ -1,5 +1,6 @@
 """New-pool research, explicit uncertainty and separate observed risk/activity."""
 import math,re,time,sqlite3,json,threading
+from contextlib import closing
 from holders import snapshot as holder_snapshot,compare as compare_holders
 from datetime import datetime,timezone
 from concurrent.futures import ThreadPoolExecutor,as_completed
@@ -131,7 +132,7 @@ class MemeRadar:
         self.cached=None;self.cached_at=None
         self.stop_event=threading.Event();self.thread=None;self.status_lock=threading.Lock();self.error=None
         self.last_success=None
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS samples (chain TEXT, pool TEXT, token TEXT, observed INTEGER, payload TEXT, PRIMARY KEY(chain,pool,observed))')
             db.execute('CREATE INDEX IF NOT EXISTS samples_token_time ON samples(chain,token,observed DESC)')
             db.execute('CREATE INDEX IF NOT EXISTS samples_retention ON samples(observed)')
@@ -158,7 +159,7 @@ class MemeRadar:
             return dict(result[1],status='stale' if age>600 or self.error else 'partial' if result[1]['failures'] else 'ok',age_seconds=age,error=self.error)
     def history(self,chain,token):
         if chain not in NETWORKS or not address(chain,token):raise ValueError('invalid token identity')
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             rows=db.execute('SELECT observed,payload FROM samples WHERE chain=? AND token=? ORDER BY observed DESC LIMIT 200',(chain,address(chain,token))).fetchall()
         return [dict(observed=t,pool=c['pool'],price_usd=c['price_usd'],liquidity=c['liquidity'],volume1h=c['volume1h'],security_status=c['security']['status']) for t,p in rows for c in [json.loads(p)]]
     def scan(self):
@@ -197,7 +198,7 @@ class MemeRadar:
                     c=jobs[f]
                     try:c['security']=f.result()
                     except Exception as e:c['security']=dict(status='unavailable',score=None,coverage=0,flags=[],unknown=[type(e).__name__])
-            with self.db() as db:
+            with closing(self.db()) as db,db:
                 for c in candidates:
                     previous=db.execute('SELECT observed,payload FROM samples WHERE chain=? AND pool=? ORDER BY observed DESC LIMIT 1',(c['chain'],c['pool'])).fetchone()
                     c['history']=None;c['holder_changes']=None

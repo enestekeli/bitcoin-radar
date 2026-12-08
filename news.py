@@ -5,6 +5,7 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 import re, hashlib, sqlite3, threading, time, xml.etree.ElementTree as ET
+from contextlib import closing
 from pathlib import Path
 
 FEEDS={
@@ -91,7 +92,7 @@ class NewsCollector:
     def __init__(self,get,path='news.sqlite3',interval=60,clock=time.time,feeds=None):
         self.get=get;self.path=str(path);self.interval=interval;self.clock=clock;self.feeds=FEEDS if feeds is None else feeds
         self.lock=threading.Lock();self.status={};self.stop_event=threading.Event();self.thread=None
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS news (id TEXT PRIMARY KEY, source TEXT, tier TEXT, title TEXT, link TEXT, published_epoch REAL, first_seen REAL, excerpt TEXT, priority TEXT, category TEXT, impact TEXT)')
     def db(self):
         return sqlite3.connect(self.path,timeout=10)
@@ -103,15 +104,15 @@ class NewsCollector:
                 source=work[fut]
                 try:
                     rows=fut.result()
-                    with self.db() as db:
+                    with closing(self.db()) as db,db:
                         db.executemany('INSERT INTO news VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, published_epoch=excluded.published_epoch, excerpt=excluded.excerpt, priority=excluded.priority, category=excluded.category, impact=excluded.impact',rows)
                     with self.lock:self.status[source]=dict(ok=True,checked=self.clock(),count=len(rows))
                 except Exception as e:
                     with self.lock:self.status[source]=dict(ok=False,checked=self.clock(),error=type(e).__name__)
-        with self.db() as db:db.execute('DELETE FROM news WHERE published_epoch<?',(self.clock()-90*86400,))
+        with closing(self.db()) as db,db:db.execute('DELETE FROM news WHERE published_epoch<?',(self.clock()-90*86400,))
     def report(self):
         now=self.clock()
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.row_factory=sqlite3.Row
             rows=[dict(r) for r in db.execute('SELECT * FROM news WHERE published_epoch BETWEEN ? AND ? ORDER BY published_epoch DESC LIMIT 2000',(now-90*86400,now))]
         with self.lock:status={s:dict(self.status.get(s,{})) for s in self.feeds}

@@ -1,11 +1,12 @@
 """Immutable sampled research reports and subsequent closed-candle observations."""
 import sqlite3,json,time
+from contextlib import closing
 from engine import INTERVALS
 
 class AnalysisHistory:
     def __init__(self,path,clock=time.time):
         self.path=str(path);self.clock=clock
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, mode TEXT, interval TEXT, close_ms INTEGER, observed_ms INTEGER, reference REAL, assessment TEXT, bias TEXT, payload TEXT, due_ms INTEGER, outcome_price REAL, outcome_pct REAL, UNIQUE(mode,interval,close_ms))')
     def db(self):return sqlite3.connect(self.path,timeout=10)
     def record(self,market):
@@ -15,7 +16,7 @@ class AnalysisHistory:
         if not 0<observed-close<=step*1.5:return None
         # Three full interval closes after the observation, not after a stale reference.
         due=(observed//step+3)*step-1
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('INSERT OR IGNORE INTO reports (mode,interval,close_ms,observed_ms,reference,assessment,bias,payload,due_ms) VALUES (?,?,?,?,?,?,?,?,?)',
                        (market['mode'],f['interval'],close,observed,f['price'],a['assessment'],a['technical_bias'],json.dumps(a,ensure_ascii=False,allow_nan=False),due))
             row=db.execute('SELECT id FROM reports WHERE mode=? AND interval=? AND close_ms=?',(market['mode'],f['interval'],close)).fetchone()
@@ -30,17 +31,17 @@ class AnalysisHistory:
             if due in prices and ref>0:
                 p=prices[due];db.execute('UPDATE reports SET outcome_price=?,outcome_pct=? WHERE id=? AND outcome_price IS NULL',(p,(p/ref-1)*100,id))
     def recent(self):
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.row_factory=sqlite3.Row
             return [dict(r) for r in db.execute('SELECT id,mode,interval,close_ms,observed_ms,reference,assessment,bias,due_ms,outcome_price,outcome_pct FROM reports ORDER BY observed_ms DESC,id DESC LIMIT 100')]
     def statistics(self):
         from evaluation import summarize
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.row_factory=sqlite3.Row
             rows=[dict(r) for r in db.execute('SELECT id,mode,interval,observed_ms,due_ms,bias,outcome_pct,payload FROM reports ORDER BY observed_ms DESC,id DESC LIMIT 10000')]
         for r in rows:r['analysis']=json.loads(r.pop('payload'))
         return summarize(rows)
     def detail(self,id):
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             r=db.execute('SELECT payload FROM reports WHERE id=?',(id,)).fetchone()
         return json.loads(r[0]) if r else None

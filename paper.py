@@ -1,5 +1,6 @@
 """Local simulated spot ledger. Does not contact a trading endpoint."""
 import sqlite3,time,math,re,json
+from contextlib import closing
 from decimal import Decimal,InvalidOperation
 
 INITIAL=Decimal('10000')
@@ -14,7 +15,7 @@ def dec(x):
 class PaperLedger:
     def __init__(self,path,clock=time.time):
         self.path=str(path);self.clock=clock
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK(id=1), cash TEXT NOT NULL, qty TEXT NOT NULL, basis TEXT NOT NULL)')
             db.execute('INSERT OR IGNORE INTO account VALUES (1,?,?,?)',(str(INITIAL),'0','0'))
             db.execute('CREATE TABLE IF NOT EXISTS position_plan (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
@@ -36,7 +37,7 @@ class PaperLedger:
         if side not in ('buy','sell') or not isinstance(request_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{16,80}',request_id):raise ValueError('invalid request')
         amount=dec(amount) if side=='buy' else Decimal(0)
         if side=='buy' and not 10<=amount<=INITIAL:raise ValueError('buy budget must be 10–10000 USDT')
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.row_factory=sqlite3.Row;db.execute('BEGIN IMMEDIATE')
             old=db.execute('SELECT * FROM fills WHERE id=?',(request_id,)).fetchone()
             if old:
@@ -77,7 +78,7 @@ class PaperLedger:
             return dict(db.execute('SELECT * FROM fills WHERE id=?',(request_id,)).fetchone())
     def advance_trailing(self,entry_id,live):
         """Update only the same existing plan, from fresh executable bid samples."""
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT payload FROM position_plan WHERE id=1').fetchone()
             if not row:return None
@@ -98,9 +99,9 @@ class PaperLedger:
                 db.execute('UPDATE position_plan SET payload=? WHERE id=1',(json.dumps(p,allow_nan=False),))
             return p
     def has_fill(self,id):
-        with self.db() as db:return db.execute('SELECT 1 FROM fills WHERE id=?',(id,)).fetchone() is not None
+        with closing(self.db()) as db,db:return db.execute('SELECT 1 FROM fills WHERE id=?',(id,)).fetchone() is not None
     def latest_buy_id(self):
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             r=db.execute("SELECT id FROM fills WHERE side='buy' ORDER BY time DESC,rowid DESC LIMIT 1").fetchone()
         return r[0] if r else None
     def _limit_status(self,db,equity,limits,update):
@@ -115,17 +116,17 @@ class PaperLedger:
         last_exit=db.execute("SELECT MAX(time) FROM fills WHERE side='sell'").fetchone()[0]
         return dict(peak=peak,utc_realized_pnl=float(day_pnl),utc_entries=entries,last_exit=last_exit,reasons=gate(equity,peak,float(day_pnl),entries,last_exit,now,limits))
     def limit_status(self,equity,limits,update=False):
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             if update:db.execute('BEGIN IMMEDIATE')
             return self._limit_status(db,equity,limits,update)
     def strategy_performance(self):
         groups={}
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             for raw,pnl in db.execute('SELECT payload,pnl FROM closed_plans'):
                 k=json.loads(raw)['strategy'];g=groups.setdefault(k,dict(strategy=k,closed=0,net_pnl=0.,wins=0));g['closed']+=1;g['net_pnl']+=pnl;g['wins']+=int(pnl>0)
         return sorted(groups.values(),key=lambda g:g['strategy'])
     def report(self,live):
-        with self.db() as db:
+        with closing(self.db()) as db,db:
             db.execute('BEGIN')
             db.row_factory=sqlite3.Row
             cash,qty,basis=map(dec,db.execute('SELECT cash,qty,basis FROM account WHERE id=1').fetchone())
