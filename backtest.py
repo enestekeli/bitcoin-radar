@@ -4,6 +4,7 @@ from math import isfinite,sqrt
 from statistics import mean,pstdev
 from engine import ema,wilder,rsi,INTERVALS
 from strategies import STRATEGIES,policy,position_budget
+from trade_costs import geometry
 
 @dataclass(frozen=True)
 class Config:
@@ -18,7 +19,9 @@ class Config:
     strategy:str='trend'
     risk_fraction:float|None=None
     trailing:bool=False
+    min_target_cost_multiple:float=0.
     def validate(self):
+        if not isfinite(self.min_target_cost_multiple) or not 0<=self.min_target_cost_multiple<=20:raise ValueError('invalid cost filter')
         if type(self.trailing) is not bool:raise ValueError('invalid trailing setting')
         if self.strategy not in STRATEGIES:raise ValueError('invalid strategy')
         if self.risk_fraction is not None and (not isfinite(self.risk_fraction) or not 0<self.risk_fraction<=.02):raise ValueError('invalid risk fraction')
@@ -65,7 +68,7 @@ def replay(rows,interval,config=Config(),start=200,end=None):
     rs=rsi([r['c'] for r in rows[:end]])
     regime_counts={};strategy_counts={}
     fee=config.fee_bps/10000;slip=config.slippage_bps/10000
-    cash=config.initial_cash;pos=None;trades=[];equity=[]
+    cash=config.initial_cash;pos=None;trades=[];equity=[];cost_rejections=0;entry_candidates=0
     def exit_trade(raw,t,reason):
         nonlocal cash,pos
         price=raw*(1-slip);gross=pos['qty']*price;exit_fee=gross*fee;cash+=gross-exit_fee
@@ -87,7 +90,11 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         if not had_position and up and atr[i-1]>0:
             price=row['o']*(1+slip);distance=atr[i-1]*config.atr_stop
             if price>distance:
-                budget=position_budget(cash,cash,price,distance,fee,slip,config.allocation,config.risk_fraction)
+                entry_candidates+=1
+                costs=geometry(row['o'],row['o'],distance,config.reward_multiple,config.fee_bps,config.slippage_bps,config.min_target_cost_multiple)
+                rejected=config.min_target_cost_multiple>0 and not costs['eligible']
+                if rejected:cost_rejections+=1
+                budget=0 if rejected else position_budget(cash,cash,price,distance,fee,slip,config.allocation,config.risk_fraction)
                 if budget>0:
                     qty=budget/(price*(1+fee));entry_fee=qty*price*fee
                     modeled_risk=budget-qty*(price-distance)*(1-slip)*(1-fee)
@@ -110,6 +117,10 @@ def replay(rows,interval,config=Config(),start=200,end=None):
         equity.append(dict(t=row['end'],equity=marked))
     metrics=evaluate_metrics(equity,trades,config.initial_cash)
     first=rows[start]['o']*(1+slip);last=rows[end-1]['c']*(1-slip)
+    metrics['entry_candidates']=entry_candidates;metrics['cost_rejections']=cost_rejections
+    metrics['expectancy_usdt']=mean([t['pnl'] for t in trades]) if trades else None
+    multiples=[t['pnl']/t['modeled_stop_risk'] for t in trades if t['modeled_stop_risk']>0]
+    metrics['mean_r']=mean(multiples) if multiples else None
     metrics['buy_hold_return_pct']=(last*(1-fee)/(first*(1+fee))-1)*100
     return dict(interval=interval,config=asdict(config),metrics=metrics,trades=trades,equity=equity,
                 start_ms=rows[start]['t'],end_ms=rows[end-1]['end'],regime_counts=regime_counts,strategy_counts=strategy_counts,scope='Closed candle policy, long/flat spot only; no historical news/order book/funding replay. Trailing mode ratchets from closed-bar closes for the following bar, not tick replay. Modeled stop loss is not a bound on gap losses.')

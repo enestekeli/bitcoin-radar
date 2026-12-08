@@ -6,6 +6,7 @@ from engine import INTERVALS
 from paper import PaperLedger,FEE,SLIP
 from paper_limits import Limits
 from strategies import position_budget
+from trade_costs import geometry
 
 def fresh_frame(f,now):
     interval=f.get('interval')
@@ -74,6 +75,9 @@ class AutoPaper:
             if not isinstance(reference,(int,float)) or not isinstance(atr,(int,float)) or not all(isfinite(x) and x>0 for x in (reference,atr)):return dict(state='skip',reason='invalid reference/ATR')
             if abs(price/reference-1)*10000>self.limits.max_entry_drift_bps:return dict(state='skip',reason='entry quote drift')
             distance=atr*self.limits.atr_stop
+            if not 0<distance<float(ask):return dict(state='skip',reason='invalid stop geometry')
+            costs=geometry(float(ask),float(bid),distance,self.limits.reward_multiple,float(FEE)*10000,float(SLIP)*10000,self.limits.min_target_cost_multiple)
+            if self.limits.min_target_cost_multiple>0 and not costs['eligible']:return dict(state='skip',reason='target cost filter',costs=costs)
             amount=position_budget(account['cash'],account['equity'],price,distance,float(FEE),float(SLIP),self.limits.max_allocation,self.limits.risk_fraction)
             # Round down to cents and cap by displayed best ask liquidity; no invented deeper fills.
             from math import floor
@@ -81,12 +85,12 @@ class AutoPaper:
             if amount<10:return dict(state='skip',reason='virtual budget/liquidity insufficient')
             interval=f['interval'];close=f['last_close_ms'];id='auto_buy_'+interval+'_'+str(close)
             if self.ledger.has_fill(id):return dict(state='skip',reason='candle already processed')
-            plan=dict(strategy=strategy,interval=interval,signal_close_ms=close,regime=signal['regime'],stop=price-distance,target=price+distance*self.limits.reward_multiple,entry_price=price,modeled_risk=amount*(1-(price-distance)*(1-float(SLIP))*(1-float(FEE))/(price*(1+float(FEE)))))
+            plan=dict(strategy=strategy,interval=interval,signal_close_ms=close,regime=signal['regime'],costs=costs,stop=price-distance,target=price+distance*self.limits.reward_multiple,entry_price=price,modeled_risk=amount*(1-(price-distance)*(1-float(SLIP))*(1-float(FEE))/(price*(1+float(FEE)))))
             if self.limits.trailing:
                 plan.update(trailing_enabled=True,trailing_active=False,initial_stop=plan['stop'],trailing_distance=distance,peak_bid=float(bid))
             if self.stop_event.is_set():return dict(state='skip',reason='stopping')
             fill=self.ledger.place('buy',amount,id,live,plan=plan,limits=self.limits)
-            return dict(state='virtual_fill',side='buy',reason='adaptive virtual entry',strategy=strategy,fill=fill)
+            return dict(state='virtual_fill',side='buy',reason='adaptive virtual entry',strategy=strategy,costs=costs,fill=fill)
     def check_open(self):
         with self.action_lock:
             live=self.live_fetch();account=self.ledger.report(live)
