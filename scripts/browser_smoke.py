@@ -35,7 +35,7 @@ def run():
                 if path=='watchlist' and r.request.method=='POST':
                     x=r.request.post_data_json;watched[:]=[dict(chain=x['chain'],address=x['address'],observation_status='not_observed')] if x['action']=='add' else []
                     r.fulfill(status=200,content_type='application/json',body=json.dumps(x));return
-                fixtures={'depth-history':lambda:dict(status='observed',start=NOW//1000-10,end=NOW//1000,step_seconds=5,expected=3,samples=[dict(slot=NOW//1000-5,low=59880,high=60120,mid=60000,levels=[[59990,'bid',10000],[60000,'ask',20000]])]),'watchlist':lambda:dict(items=watched),'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
+                fixtures={'runtime':lambda:dict(uptime_seconds=120,mean_cpu_pct_one_core=5,rss_bytes=104857600,threads=4,routes=[dict(route='GET /api/live',count=3,server_errors=0,p95_ms=5)],scope='Fixture runtime'),'alerts':lambda:dict(telegram_enabled=False,counts={'local_only':1},btc_risk=dict(confirmed='high',candidate='high',consecutive=2,stale=False),items=[dict(kind='btc_risk_change',delivery='local_only',created=NOW/1000,message='Fixture BTC risk alert')],scope='Fixture alerts'),'depth-history':lambda:dict(status='observed',start=NOW//1000-10,end=NOW//1000,step_seconds=5,expected=3,samples=[dict(slot=NOW//1000-5,low=59880,high=60120,mid=60000,levels=[[59990,'bid',10000],[60000,'ask',20000]])]),'watchlist':lambda:dict(items=watched),'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
                     'news':lambda:dict(as_of=NOW/1000,missing=[],short=[],breaking=[],long=[]),
                     'meme-status':lambda:dict(status='warming_up',candidates=[],failures=[],coverage='Fixture'),
                     'analysis-history':lambda:[],'evaluation':lambda:dict(groups=[]),
@@ -69,6 +69,9 @@ def run():
             page.wait_for_function("document.querySelector('#watchResult').textContent.includes('Takip listesi boş')")
             page.locator('#heatRefresh').click()
             page.wait_for_function("document.querySelector('#heatNote').textContent.includes('1/3')")
+            page.wait_for_function("document.querySelector('#runtimeStats').textContent.includes('GET /api/live')")
+            page.wait_for_function("document.querySelector('#alertsResult').textContent.includes('Fixture BTC risk alert')")
+            assert 'high' in page.locator('#alertsResult').inner_text()
             page.set_viewport_size({'width':390,'height':844})
             assert page.locator('#chart').is_visible()
             assert not errors,errors

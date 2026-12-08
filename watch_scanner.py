@@ -16,7 +16,7 @@ class WatchScanner:
         with self.lock:
             now=self.clock()
             with closing(self.watch.db()) as db:
-                rows=db.execute('SELECT w.chain,w.token FROM watchlist w LEFT JOIN watch_observations o ON w.chain=o.chain AND w.token=o.token WHERE o.attempt IS NULL OR o.attempt<=? ORDER BY COALESCE(o.attempt,0),w.added,w.chain,w.token LIMIT ?',(now-300,self.batch)).fetchall()
+                rows=db.execute('SELECT w.chain,w.token,w.added FROM watchlist w LEFT JOIN watch_observations o ON w.chain=o.chain AND w.token=o.token WHERE o.attempt IS NULL OR o.attempt<=? ORDER BY COALESCE(o.attempt,0),w.added,w.chain,w.token LIMIT ?',(now-300,self.batch)).fetchall()
             def fetch(chain,token):
                 try:
                     raw=self.get(BASE+'token-pairs/v1/'+chain+'/'+token)
@@ -26,12 +26,12 @@ class WatchScanner:
                     return 'observed',candidate
                 except Exception as e:return 'unavailable:'+type(e).__name__,None
             with ThreadPoolExecutor(max_workers=3) as pool:
-                fs={pool.submit(fetch,c,t):(c,t) for c,t in rows}
+                fs={pool.submit(fetch,c,t):(c,t,added) for c,t,added in rows}
                 for f in as_completed(fs):
-                    c,t=fs[f];status,p=f.result();stamp=self.clock();alert=None
+                    c,t,added=fs[f];status,p=f.result();stamp=self.clock();alert=None
                     with closing(self.watch.db()) as db,db:
                         db.execute('BEGIN IMMEDIATE')
-                        if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=?',(c,t)).fetchone():continue
+                        if not db.execute('SELECT 1 FROM watchlist WHERE chain=? AND token=? AND added=?',(c,t,added)).fetchone():continue
                         if p is None:
                             db.execute('INSERT INTO watch_observations VALUES (?,?,?,?,NULL,NULL) ON CONFLICT(chain,token) DO UPDATE SET attempt=excluded.attempt,status=excluded.status',(c,t,stamp,status))
                         else:

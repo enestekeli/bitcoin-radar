@@ -29,3 +29,14 @@ class ScannerTests(unittest.TestCase):
     def test_round_robin_budget(self):
         for i in range(12):self.w.change('add','base','0x'+format(i,'040x'))
         self.assertEqual(self.s.scan(),10);self.assertEqual(self.s.scan(),3);self.assertEqual(self.s.scan(),0)
+
+    def test_inflight_remove_and_readd(self):
+        original=self.s.get
+        def get(url):
+            self.w.change('remove','ethereum',A)
+            self.now+=1
+            self.w.change('add','ethereum',A)
+            return original(url)
+        self.s.get=get
+        self.s.scan()
+        self.assertIsNone(self.w.report()['items'][0]['dedicated'])
