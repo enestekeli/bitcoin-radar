@@ -1,0 +1,28 @@
+name: Quant development cost stress
+on:
+  push:
+    paths:
+      - 'quant_stress.py'
+      - 'research/cost-stress-v1.json'
+      - '.github/workflows/quant-stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python quant_stress.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: development-cost-stress
+          path: |
+            quant_data/stress-*.json
+            quant_data/stress-trials-*.jsonl
+          if-no-files-found: warn
