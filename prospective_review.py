@@ -102,7 +102,10 @@ def review_database(path, now_ms=None):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=10)) as db:
         db.execute("PRAGMA query_only=ON")
         rows=db.execute("SELECT id,observed,interval,due,reference,payload,outcome_pct FROM opportunities WHERE interval=? AND observed>=? AND observed<? AND observed<=? ORDER BY observed,id",("4h",start,end,now_ms))
-        return summarize(rows,now_ms)
+        result=summarize(rows,now_ms)
+        from prospective_coverage import coverage_report
+        result['coverage']=coverage_report(db,start,end,now_ms)
+        return result
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)

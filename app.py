@@ -29,6 +29,7 @@ from alerts import AlertStore,AlertWorker,Telegram
 from risk_monitor import RiskMonitor
 from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
+from prospective_coverage import CoverageLog
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -194,12 +195,18 @@ if __name__=='__main__':
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
+    coverage=CoverageLog(ROOT/'opportunities.sqlite3')
+    def record_coverage(result):
+        try:coverage.record(result)
+        except Exception as e:log_event('prospective_coverage','record_failed',type(e).__name__)
     def auto_market():
         try:result=market('auto',LIVE,NEWS,CAL,MACRO)
         except Exception as e:
+            record_coverage({})
             try:RISK_MONITOR.observe({})
             except Exception as alert_error:log_event('btc_risk','observe_failed',type(alert_error).__name__)
             raise
+        record_coverage(result)
         if AUTO is not None and not AUTO.enabled:AUTO.audit(result,dict(state='shadow_only',reason='auto paper disabled'))
         try:RISK_MONITOR.observe(result)
         except Exception as e:log_event('btc_risk','observe_failed',type(e).__name__)

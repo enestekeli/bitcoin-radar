@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -42,7 +43,7 @@ class ProspectiveReviewTests(unittest.TestCase):
     def test_read_only_database(self):
         with TemporaryDirectory() as d:
             path=Path(d)/"test.sqlite"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db,db:
                 db.execute("CREATE TABLE opportunities (id,observed,interval,due,reference,payload,outcome_pct)")
                 db.execute("INSERT INTO opportunities VALUES (?,?,?,?,?,?,?)",row())
             before=path.read_bytes()
