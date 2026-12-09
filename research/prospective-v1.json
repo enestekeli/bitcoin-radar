@@ -1,0 +1,19 @@
+{
+  "protocol": "prospective-shadow-v1",
+  "observation_start_utc": "2026-12-10T00:00:00Z",
+  "observation_end_utc": "2027-03-10T00:00:00Z",
+  "interval": "4h",
+  "policy": "selected adaptive entry opportunities only",
+  "deduplication": "first observation for interval, signal close, strategy, across decisions and versions",
+  "minimum_unique_candidates": 100,
+  "minimum_resolution_fraction": 0.9,
+  "forward_horizon": "three full bars after observation containing bar",
+  "allowed_strategies": [
+    "trend",
+    "mean_reversion",
+    "breakout"
+  ],
+  "mode": "descriptive_only",
+  "promotion_authorized": false,
+  "scope": "Observation of existing adaptive gates, not PnL or independent historical strategy validation. No change to live or paper execution. Review after observation end; report insufficient coverage, never extend or tune this protocol using outcomes."
+}
