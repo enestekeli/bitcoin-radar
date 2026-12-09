@@ -1,6 +1,8 @@
 import json
 import sqlite3
 import unittest
+import threading
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -73,3 +75,22 @@ class ResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unexpected"):
             self.resolver.tick()
         self.assertIsNone(self.outcomes()["a"])
+
+    def test_worker_lifecycle(self):
+        entered=threading.Event()
+        with patch.object(self.resolver,"tick",side_effect=entered.set):
+            self.addCleanup(self.resolver.stop)
+            self.resolver.start()
+            self.assertTrue(entered.wait(3))
+            first=self.resolver.thread
+            self.assertTrue(first.is_alive())
+            self.resolver.start()
+            self.assertIs(self.resolver.thread,first)
+            self.resolver.stop()
+            self.assertFalse(first.is_alive())
+            entered.clear()
+            self.resolver.start()
+            self.assertTrue(entered.wait(3))
+            self.assertIsNot(self.resolver.thread,first)
+            self.resolver.stop()
+            self.assertFalse(self.resolver.thread.is_alive())

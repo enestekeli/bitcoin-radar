@@ -14,8 +14,8 @@ class OutcomeResolver:
     def __init__(self,path,fetch,clock=time.time,interval=300):
         self.path=str(path);self.fetch=fetch;self.clock=clock;self.interval=interval
         p,_=protocol()
-        self.start=epoch_ms(p["observation_start_utc"])
-        self.end=epoch_ms(p["observation_end_utc"])
+        self.window_start_ms=epoch_ms(p["observation_start_utc"])
+        self.window_end_ms=epoch_ms(p["observation_end_utc"])
         self.stop_event=threading.Event();self.thread=None
         with closing(self.db()) as db,db:
             db.execute("""CREATE TABLE IF NOT EXISTS prospective_resolution (
@@ -29,7 +29,7 @@ class OutcomeResolver:
             pending=db.execute("""SELECT id,due,reference,observed FROM opportunities
                 WHERE interval='4h' AND observed>=? AND observed<? AND observed<=?
                 AND due<? AND outcome_pct IS NULL AND reference>0 ORDER BY due,id""",
-                (self.start,self.end,now,now)).fetchall()
+                (self.window_start_ms,self.window_end_ms,now,now)).fetchall()
         pending=[(id,due,ref) for id,due,ref,observed in pending
                  if type(due) is int and due==(observed//STEP+4)*STEP-1
                  and type(ref) in (int,float) and math.isfinite(ref) and ref>0]
@@ -39,7 +39,7 @@ class OutcomeResolver:
         lo,hi=min(due_set),max(due_set)
         limit=(hi-lo)//STEP+1
         # One bounded query; never request reserved historical windows, open bars or new signals.
-        if not self.start<=lo-STEP+1<=hi<min(now,self.end+4*STEP) or not 1<=limit<=544:
+        if not self.window_start_ms<=lo-STEP+1<=hi<min(now,self.window_end_ms+4*STEP) or not 1<=limit<=544:
             raise ValueError("prospective resolution bounds")
         raw=self.fetch(dict(symbol="BTCUSDT",interval="4h",startTime=lo-STEP+1,endTime=hi,limit=limit))
         if not isinstance(raw,list) or len(raw)>limit or any(not isinstance(x,list) or len(x)!=12 for x in raw):

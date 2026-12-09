@@ -1,0 +1,46 @@
+"""Exercise the executable entry point, with unrelated external workers stubbed."""
+import os
+import runpy
+import shutil
+import tempfile
+import threading
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class AppStartupTests(unittest.TestCase):
+    def test_shadow_entrypoint_starts_and_stops_real_resolver(self):
+        with tempfile.TemporaryDirectory() as d, ExitStack() as stack:
+            root=Path(d)
+            entry=root/"app.py"
+            shutil.copyfile(ROOT/"app.py",entry)
+            stack.enter_context(patch.dict(os.environ,{"BITCOIN_RADAR_RESEARCH_SHADOW":"1","BITCOIN_RADAR_AUTO_PAPER":"1","BITCOIN_RADAR_TELEGRAM":"0"}))
+            for name in ("news.NewsCollector","memes.MemeRadar","paper.PaperLedger",
+                         "analysis_history.AnalysisHistory","watchlist.Watchlist",
+                         "alerts.AlertStore","alerts.AlertWorker","watch_scanner.WatchScanner",
+                         "watch_security.WatchSecurity","live.LiveMarket","liquidations.LiquidationStream",
+                         "depth_history.DepthHistory","risk_monitor.RiskMonitor"):
+                stack.enter_context(patch(name))
+            stack.enter_context(patch("system_log.configure"))
+            stack.enter_context(patch("system_log.event"))
+            net=stack.enter_context(patch("sources.get",side_effect=AssertionError("network not expected")))
+            server=Mock()
+            threads=[]
+            def serve():
+                workers=[t for t in threading.enumerate() if t.name=="prospective-resolver" and t.is_alive()]
+                self.assertEqual(len(workers),1)
+                threads.extend(workers)
+            server.serve_forever.side_effect=serve
+            factory=stack.enter_context(patch("http.server.ThreadingHTTPServer",return_value=server))
+            state=runpy.run_path(str(entry),run_name="__main__")
+            self.assertFalse(state["AUTO"].enabled)
+            self.assertTrue((root/"opportunities.sqlite3").is_file())
+            self.assertTrue(threads)
+            self.assertFalse(threads[0].is_alive())
+            factory.assert_called_once()
+            server.serve_forever.assert_called_once()
+            server.server_close.assert_called_once()
+            net.assert_not_called()
