@@ -30,6 +30,7 @@ from risk_monitor import RiskMonitor
 from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
 from prospective_coverage import CoverageLog
+from prospective_resolver import OutcomeResolver
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -196,6 +197,8 @@ if __name__=='__main__':
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
     coverage=CoverageLog(ROOT/'opportunities.sqlite3')
+    resolver=OutcomeResolver(ROOT/'opportunities.sqlite3',lambda params:get(BINANCE+'klines',params))
+    resolver.start()
     def record_coverage(result):
         try:coverage.record(result)
         except Exception as e:log_event('prospective_coverage','record_failed',type(e).__name__)
@@ -222,4 +225,4 @@ if __name__=='__main__':
     except KeyboardInterrupt:pass
     finally:
         log_event('app','stopping')
-        RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        resolver.stop();RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
