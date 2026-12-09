@@ -31,6 +31,7 @@ from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
 from prospective_coverage import CoverageLog
 from prospective_resolver import OutcomeResolver
+from research_mode import shadow_enabled, auto_enabled, local_status
 import time
 import os,threading
 LIVE=LiveMarket(lambda:get(BINANCE+'depth',{'symbol':'BTCUSDT','limit':1000}))
@@ -63,6 +64,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/research-status':
+                result=local_status(ROOT/'opportunities.sqlite3',AUTO)
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/opportunities':
                 result=OPPORTUNITIES.report() if OPPORTUNITIES else {'items':[],'counts':[]}
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -171,6 +175,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:result=explain(report);code=200
                 finally:EXPLAIN_LOCK.release()
             else:
+                if shadow_enabled():raise ValueError('manual virtual fills disabled in research shadow mode')
                 if PAPER is None:raise ValueError('paper ledger not started')
                 result=PAPER.place(req['side'],req.get('amount',0),req['id'],LIVE.report());code=200
         except (ValueError,KeyError,TypeError,IndexError) as e:result={'error':str(e)}
@@ -179,6 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode()
         self.send_response(code);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 if __name__=='__main__':
+    server=ThreadingHTTPServer(('127.0.0.1',8766),Handler)
     configure_log(ROOT/'logs');log_event('app','starting')
     NEWS=NewsCollector(get,ROOT/'news.sqlite3');NEWS.start()
     MEMES=MemeRadar(get,ROOT/'memes.sqlite3');MEMES.start()
@@ -218,11 +224,12 @@ if __name__=='__main__':
             except Exception:pass
         return result
     RISK_MONITOR=RiskMonitor(ALERTS,auto_market)
-    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=os.environ.get('BITCOIN_RADAR_AUTO_PAPER')=='1',limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'),opportunities=OPPORTUNITIES);AUTO.start()
+    AUTO=AutoPaper(ROOT/'auto-paper.sqlite3',auto_market,LIVE.report,enabled=auto_enabled(),limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'),opportunities=OPPORTUNITIES);AUTO.start()
     if not AUTO.enabled:RISK_MONITOR.start()
     try:
-        print('Bitcoin Radar: http://127.0.0.1:8766'); ThreadingHTTPServer(('127.0.0.1',8766),Handler).serve_forever()
+        print('Bitcoin Radar: http://127.0.0.1:8766'); server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
+        server.server_close()
         log_event('app','stopping')
         resolver.stop();RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()

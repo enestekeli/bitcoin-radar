@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [int]$SoakMinutes=0, [switch]$SoakMarket)
+param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [int]$SoakMinutes=0, [switch]$SoakMarket)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $Python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
@@ -8,6 +8,18 @@ if ($Diagnostics) { & $Python diagnostics.py }
 elseif ($ReplayStress) { & $Python -m scripts.replay_stress --events 60000 }
 elseif ($ResearchStress) { & $Python -m scripts.prospective_stress }
 elseif ($ResearchReview) { & $Python prospective_review.py opportunities.sqlite3 }
+elseif ($ResearchObserve) {
+    $Previous = $env:BITCOIN_RADAR_RESEARCH_SHADOW
+    try {
+        $env:BITCOIN_RADAR_RESEARCH_SHADOW = '1'
+        Write-Host 'Research shadow only: automatic and manual virtual fills disabled.'
+        & $Python app.py
+        $ResearchExit = $LASTEXITCODE
+    } finally {
+        $env:BITCOIN_RADAR_RESEARCH_SHADOW = $Previous
+    }
+    if ($ResearchExit -ne 0) { exit $ResearchExit }
+}
 elseif ($SoakMinutes -gt 0) {
     $MarketEvery = if ($SoakMarket) { 120 } else { 0 }
     & $Python -m scripts.soak --minutes $SoakMinutes --market-every $MarketEvery
