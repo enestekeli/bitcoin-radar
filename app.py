@@ -144,6 +144,13 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path=='/api/news':
                 result=NEWS.report() if NEWS else {'error':'not started'}
                 data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode();content='application/json; charset=utf-8';code=200 if NEWS else 503
+            elif url.path=='/api/microstructure':
+                q=parse_qs(url.query);period=q.get('period',['250'])[0]
+                if period not in ('tick','100','250','500','1000'):
+                    result={'error':'unsupported period'};code=400
+                else:
+                    result=LIVE.micro.report(period);code=200
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8'
             elif url.path=='/api/live':
                 data=json.dumps(dict(LIVE.report(),liquidations=LIQ.report()),allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path in ('/api/market','/api/memes'):

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from orderbook import OrderBook, ResyncRequired
 from tradeflow import TradeFlow, FlowGap
 from walls import WallTracker
+from microstructure import MicroTape
 from depth_history import buckets as heatmap_buckets
 from system_log import event as log_event
 
@@ -12,7 +13,7 @@ URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt
 class LiveMarket:
     def __init__(self, snapshot, connector=None):
         self.snapshot=snapshot; self.connector=connector
-        self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker()
+        self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker(); self.micro=MicroTape()
         self.lock=threading.Lock(); self.stop_event=threading.Event()
         self.thread=None; self.status='not_started'; self.error=None
         self.cached_book=None; self.cached_flow=None; self.published_at=None
@@ -27,6 +28,7 @@ class LiveMarket:
         if self.thread:self.thread.join(timeout=15)
 
     def invalidate(self,status,error=None):
+        self.micro.reset(status)
         log_event('spot_stream',status,error)
         with self.lock:
             self.status=status; self.error=error
@@ -83,8 +85,9 @@ class LiveMarket:
                             buffer.append(event)
                             if len(buffer)>2000:raise ResyncRequired('bootstrap buffer overflow')
                     elif event.get('e')=='aggTrade':
-                        try:self.flow.apply(event)
-                        except FlowGap:pass
+                        try:
+                            if self.flow.apply(event):self.micro.record(event)
+                        except FlowGap:self.micro.reset('trade_gap')
                     now=time.monotonic()
                     if now-last_publish>=.5:
                         self.publish(); last_publish=now

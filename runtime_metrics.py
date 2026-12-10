@@ -28,7 +28,7 @@ def percentile(values,q):
     if not values:return None
     x=sorted(values);return x[max(0,math.ceil(q*len(x))-1)]
 
-ROUTES=frozenset(('/', '/api/market','/api/live','/api/news','/api/memes','/api/meme-status','/api/meme-history','/api/watchlist','/api/alerts','/api/backtest','/api/backtest-compare','/api/strategy-compare','/api/stop-compare','/api/paper','/api/auto-paper','/api/evaluation','/api/analysis-history','/api/analysis-detail','/api/explain','/api/depth-history','/api/launch-research','/api/chain-transfers','/api/cache-stats','/api/macro-context','/api/macro-surprise','/api/etf','/api/news-reaction','/api/runtime','/api/opportunities'))
+ROUTES=frozenset(('/', '/api/market','/api/live','/api/news','/api/memes','/api/meme-status','/api/meme-history','/api/watchlist','/api/alerts','/api/backtest','/api/backtest-compare','/api/strategy-compare','/api/stop-compare','/api/paper','/api/auto-paper','/api/evaluation','/api/analysis-history','/api/analysis-detail','/api/explain','/api/depth-history','/api/launch-research','/api/chain-transfers','/api/cache-stats','/api/macro-context','/api/macro-surprise','/api/etf','/api/news-reaction','/api/runtime','/api/opportunities','/api/research-status','/api/microstructure'))
 class RuntimeMetrics:
     def __init__(self,clock=time.monotonic,cpu=time.process_time,memory=memory_bytes):
         self.clock=clock;self.cpu=cpu;self.memory=memory;self.started=clock();self.cpu_start=cpu()

@@ -1,0 +1,3 @@
+# Microstructure observation v1
+
+Separate read-only visual workspace. Uses accepted aggregate trades from the existing spot stream; no new upstream requests, no changes to strategy, paper or prospective protocol. 12,000-event memory cap, recent 120 buckets or ticks, 40 tape entries, recent 10s footprint with at most 30 price bins. Empty buckets are not fabricated. A reconnect or sequence gap clears the tape. UI polls only when visible, every 500ms, with no overlapping requests. Trade timestamp is exchange event time; local receipt age is not network latency. No historical archive, iceberg/sweep/absorption inference or execution. Live resource and usability validation required.
