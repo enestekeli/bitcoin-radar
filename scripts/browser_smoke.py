@@ -35,7 +35,7 @@ def run():
                 if path=='watchlist' and r.request.method=='POST':
                     x=r.request.post_data_json;watched[:]=[dict(chain=x['chain'],address=x['address'],observation_status='not_observed')] if x['action']=='add' else []
                     r.fulfill(status=200,content_type='application/json',body=json.dumps(x));return
-                fixtures={'runtime':lambda:dict(uptime_seconds=120,mean_cpu_pct_one_core=5,rss_bytes=104857600,threads=4,routes=[dict(route='GET /api/live',count=3,server_errors=0,p95_ms=5)],scope='Fixture runtime'),'alerts':lambda:dict(telegram_enabled=False,counts={'local_only':1},btc_risk=dict(confirmed='high',candidate='high',consecutive=2,stale=False),items=[dict(kind='btc_risk_change',delivery='local_only',created=NOW/1000,message='Fixture BTC risk alert')],scope='Fixture alerts'),'depth-history':lambda:dict(status='observed',start=NOW//1000-10,end=NOW//1000,step_seconds=5,expected=3,samples=[dict(slot=NOW//1000-5,low=59880,high=60120,mid=60000,levels=[[59990,'bid',10000],[60000,'ask',20000]])]),'watchlist':lambda:dict(items=watched),'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
+                fixtures={'runtime':lambda:dict(uptime_seconds=120,mean_cpu_pct_one_core=5,rss_bytes=104857600,threads=4,routes=[dict(route='GET /api/live',count=3,server_errors=0,p95_ms=5)],scope='Fixture runtime'),'alerts':lambda:dict(telegram_enabled=False,counts={'local_only':1},btc_risk=dict(confirmed='high',candidate='high',consecutive=2,stale=False),items=[dict(kind='btc_risk_change',delivery='local_only',created=NOW/1000,message='Fixture BTC risk alert')],scope='Fixture alerts'),'depth-history':lambda:dict(status='observed',start=NOW//1000-10,end=NOW//1000,step_seconds=5,expected=3,samples=[dict(slot=NOW//1000-5,low=59880,high=60120,mid=60000,levels=[[59990,'bid',10000],[60000,'ask',20000]])]),'watchlist':lambda:dict(items=watched),'launch-research':lambda:dict(status='ok',candidates=[dict(symbol='FIXTURE',chain='ethereum',address='0x'+'a'*40,age_hours=2,liquidity=10000,volume1h=2000,activity={'score':40},boosts_active=0,security={'status':'not_checked','flags':[],'unknown':[]},url='https://example.com')]),'strategy-compare':strategies,'market':market,'research-status':lambda:dict(mode='research_shadow',auto_paper_enabled=False,observation=dict(status='collecting',unique_candidates=0,resolved=0,pending=0)),'live':lambda:dict(status='unavailable',book=None,flow=None,liquidations={'status':'unavailable'}),
                     'news':lambda:dict(as_of=NOW/1000,missing=[],short=[],breaking=[],long=[]),
                     'meme-status':lambda:dict(status='warming_up',candidates=[],failures=[],coverage='Fixture'),
                     'analysis-history':lambda:[],'evaluation':lambda:dict(groups=[]),
@@ -44,7 +44,11 @@ def run():
                 r.fulfill(status=200,content_type='application/json',body=json.dumps(fixtures.get(path,lambda:{})(),allow_nan=False))
             page.route('**/api/**',route)
             page.goto('http://127.0.0.1:'+str(server.server_port))
-            page.locator('#refresh').click()
+            page.wait_for_function("document.querySelector('#marketVerdict').textContent.includes('veri eksik')")
+            assert page.locator('#workspaceMode').inner_text()=='Salt gözlem · işlemler kapalı'
+            assert not page.locator('#healthPanel').is_visible()
+            assert page.locator('#overviewRisk').inner_text()=='Belirsiz'
+            assert page.locator('#overviewDirection').inner_text()=='Yukarı yönlü'
             page.wait_for_function("document.querySelector('#chartReadout').textContent.includes('80/120')")
             page.locator('#zoomIn').click()
             page.wait_for_function("document.querySelector('#chartReadout').textContent.includes('60/120')")
@@ -53,27 +57,35 @@ def run():
             page.locator('#showEma21').uncheck()
             page.locator('#chartReset').click()
             assert page.evaluate('view.offset')==0
+            page.locator('[data-view="system"]').click()
             page.locator('#alertAbove').fill('65000');page.locator('#alertApply').click()
             assert 'Etkin' in page.locator('#alertStatus').inner_text()
             page.locator('#alertClear').click()
             assert 'Kapalı' in page.locator('#alertStatus').inner_text()
             assert page.locator('#healthGrid .health-item').count()>=8
+            page.locator('[data-view="lab"]').click()
             page.locator('#strategyCompare').click()
             page.wait_for_function("document.querySelector('#strategyResults').textContent.includes('mean_reversion')")
             assert page.locator('#strategyResults table').count()==3
+            page.locator('[data-view="memes"]').click()
             page.locator('#launchScan').click()
             page.wait_for_function("document.querySelector('#launchResult').textContent.includes('FIXTURE')")
             page.locator('#launchResult').get_by_role('button',name='Takibe ekle').click()
             page.wait_for_function("document.querySelector('#watchResult').textContent.includes('not_observed')")
             page.locator('#watchResult').get_by_role('button',name='Takipten çıkar').click()
             page.wait_for_function("document.querySelector('#watchResult').textContent.includes('Takip listesi boş')")
+            page.locator('[data-view="liquidity"]').click()
             page.locator('#heatRefresh').click()
             page.wait_for_function("document.querySelector('#heatNote').textContent.includes('1/3')")
             page.wait_for_function("document.querySelector('#runtimeStats').textContent.includes('GET /api/live')")
             page.wait_for_function("document.querySelector('#alertsResult').textContent.includes('Fixture BTC risk alert')")
             assert 'high' in page.locator('#alertsResult').inner_text()
+            page.locator('[data-view="overview"]').click()
             page.set_viewport_size({'width':390,'height':844})
             assert page.locator('#chart').is_visible()
+            assert page.locator('#marketVerdict').is_visible()
+            assert not page.locator('#memePanel').is_visible()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
             assert not errors,errors
             browser.close()
         print('Browser smoke: desktop/mobile layout, zoom, keyboard pan, toggles, reset, alerts and health panel OK')
