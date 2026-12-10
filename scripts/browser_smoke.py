@@ -48,6 +48,11 @@ def run():
             assert page.locator('#workspaceMode').inner_text()=='Salt gözlem · işlemler kapalı'
             assert not page.locator('#healthPanel').is_visible()
             assert page.locator('#overviewRisk').inner_text()=='Belirsiz'
+            assert 'fixture' in page.locator('#overviewMissing').inner_text()
+            assert not page.locator('#overviewEvidence').is_visible()
+            page.locator('.overview-details > summary').click()
+            assert page.locator('#overviewEvidence').is_visible()
+            page.locator('.overview-details > summary').click()
             assert page.locator('#overviewDirection').inner_text()=='Yukarı yönlü'
             page.wait_for_function("document.querySelector('#chartReadout').textContent.includes('80/120')")
             page.locator('#zoomIn').click()
