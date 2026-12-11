@@ -1,0 +1,7 @@
+# Capture rotation and browser replay API
+
+v2 compresses each payload on the disk writer thread with zlib only when smaller; v1 text records remain readable. Decompression has a bounded output size. No event is fabricated.
+
+Default soft shard threshold 128 MiB, hard main-file limit 512 MiB. Rotate only before the next natural WebSocket session (existing refresh every 30 minutes or reconnect), never cut through a snapshot bridge. If a single session hits the hard cap first, capture fails instead of manufacturing continuity. Rotation can delay the next connection while flushing. The 8 GiB archive budget reserves space for a full new shard and rollback journal; it is a conservative admission check, not a filesystem quota against other processes. Never delete existing captures. A failed recorder does not restart automatically. Free-space reserve is unchanged. 
+
+Browser library lists up to 100 recent closed/failed captures. Replay endpoint returns at most 200 projected records per page, in arrival order, only from validated local filenames, no arbitrary paths. Active or crash-incomplete captures require offline analysis after capture stops. The browser view is raw event playback, not validated order book reconstruction; use micro_replay.py for that. Separate from live strategy and prospective study.

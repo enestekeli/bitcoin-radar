@@ -1,11 +1,33 @@
 """Opt-in bounded asynchronous capture of the local spot stream."""
-import json,queue,shutil,sqlite3,threading,time,uuid
+import json,queue,shutil,sqlite3,threading,time,uuid,zlib,re
 from contextlib import closing
 from pathlib import Path
 
-FORMAT="btc-spot-capture-v1"
+FORMAT_V1="btc-spot-capture-v1"
+FORMAT="btc-spot-capture-v2"
+FORMATS=(FORMAT_V1,FORMAT)
+CAPTURE_NAME=re.compile(r"capture-\d{8}-\d{6}-[0-9a-f]{12}\.sqlite3")
 KINDS=("session_begin","session_end","snapshot","event")
 MAX_PAYLOAD=512*1024
+
+def encode_payload(raw):
+    compressed=zlib.compress(raw.encode("ascii"),level=3)
+    return compressed if len(compressed)<len(raw) else raw
+
+def decode_payload(raw):
+    if isinstance(raw,bytes):
+        if len(raw)>MAX_PAYLOAD:raise ValueError("compressed payload limit")
+        d=zlib.decompressobj()
+        try:
+            data=d.decompress(raw,MAX_PAYLOAD+1)
+        except zlib.error as e:raise ValueError("invalid compressed payload") from e
+        if len(data)>MAX_PAYLOAD or not d.eof or d.unused_data or d.unconsumed_tail:
+            raise ValueError("invalid compressed payload length")
+        raw=data.decode("ascii")
+    if not isinstance(raw,str) or len(raw)>MAX_PAYLOAD:raise ValueError("payload limit")
+    obj=json.loads(raw)
+    if not isinstance(obj,dict):raise ValueError("invalid payload")
+    return obj
 
 class ArchiveRecorder:
     def __init__(self,root,max_bytes=512*1024**2,queue_bytes=16*1024**2,
@@ -89,7 +111,7 @@ class ArchiveRecorder:
                     if shutil.disk_usage(self.root).free<self.reserve_bytes:
                         raise OSError("disk reserve")
                     with db:
-                        db.executemany("INSERT INTO events VALUES (?,?,?,?,?)",[r for _,r in batch])
+                        db.executemany("INSERT INTO events VALUES (?,?,?,?,?)",[r[:-1]+(encode_payload(r[-1]),) for _,r in batch])
                     with self.lock:
                         self.committed+=len(batch);self.pending_bytes-=sum(n for n,_ in batch)
                 with self.lock:
@@ -119,3 +141,64 @@ class ArchiveRecorder:
         try:result["file_bytes"]=self.path.stat().st_size if self.path else 0
         except OSError:result["file_bytes"]=None
         return result
+
+def archive_usage(root):
+    # Count archive main files and their SQLite sidecars. Never delete recordings.
+    root=Path(root)
+    if not root.exists():return 0
+    return sum(p.stat().st_size for p in root.iterdir()
+               if p.is_file() and not p.is_symlink() and CAPTURE_NAME.fullmatch(p.name.removesuffix("-journal").removesuffix("-wal").removesuffix("-shm")))
+
+class RotatingArchive:
+    """One producer; rotate only between complete live sessions, preserving snapshots."""
+    def __init__(self,root,soft_bytes=128*1024**2,max_bytes=512*1024**2,
+                 total_bytes=8*1024**3,reserve_bytes=1024**3):
+        if not 0<soft_bytes<max_bytes<=total_bytes:raise ValueError("rotation bounds")
+        self.root=Path(root);self.soft_bytes=soft_bytes;self.max_bytes=max_bytes
+        self.total_bytes=total_bytes;self.reserve_bytes=reserve_bytes
+        self.current=None;self.lock=threading.Lock();self.error=None
+        self.rotations=0;self.previous_committed=0;self.closed=False
+
+    def _new(self):
+        try:
+            remaining=self.total_bytes-archive_usage(self.root)
+            # Require room for a full shard, plus its rollback journal.
+            if remaining<2*self.max_bytes:
+                self.error="archive_budget";return
+            self.current=ArchiveRecorder(self.root,max_bytes=self.max_bytes,reserve_bytes=self.reserve_bytes)
+            self.current.start()
+        except OSError:self.error="archive_usage"
+
+    def start(self):
+        with self.lock:self._new()
+
+    def submit(self,kind,payload,wall_ms=None,mono_ns=None):
+        with self.lock:
+            if self.closed or self.error or self.current is None:return False
+            cur=self.current
+            if kind=="session_begin" and cur.report()["state"]=="recording":
+                status=cur.report()
+                if status["accepted"] and (status["file_bytes"] or 0)+status["pending_bytes"]>=self.soft_bytes:
+                    cur.close()
+                    if cur.report()["state"]!="closed":
+                        self.error="rotation_close_failed";return False
+                    self.previous_committed+=cur.report()["committed"]
+                    self.current=None;self.rotations+=1;self._new()
+                    cur=self.current
+                    if cur is None:return False
+            return cur.submit(kind,payload,wall_ms,mono_ns)
+
+    def close(self):
+        with self.lock:
+            self.closed=True
+            if self.current:self.current.close()
+
+    def report(self):
+        with self.lock:
+            r=self.current.report() if self.current else dict(state="failed" if self.error else "not_started",committed=0)
+            if self.error:r.update(state="failed",error=self.error)
+            r.update(rotations=self.rotations,previous_committed=self.previous_committed,
+                     soft_file_bytes=self.soft_bytes,archive_budget_bytes=self.total_bytes)
+            try:r["archive_bytes"]=archive_usage(self.root)
+            except OSError:r["archive_bytes"]=None
+            return r

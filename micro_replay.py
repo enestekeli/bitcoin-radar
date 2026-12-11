@@ -4,7 +4,7 @@ from contextlib import closing
 from pathlib import Path
 from orderbook import OrderBook,ResyncRequired
 from tradeflow import TradeFlow,FlowGap
-from micro_archive import FORMAT,KINDS,MAX_PAYLOAD
+from micro_archive import FORMATS,KINDS,MAX_PAYLOAD,decode_payload
 
 def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic):
     if not math.isfinite(speed) or speed<0:raise ValueError("speed must be finite and nonnegative")
@@ -27,13 +27,12 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
         meta=dict(db.execute("SELECT key,value FROM meta"))
-        if meta.get("format")!=FORMAT or meta.get("state") not in ("recording","closed","failed"):
+        if meta.get("format") not in FORMATS or meta.get("state") not in ("recording","closed","failed"):
             raise ValueError("unsupported archive")
         for seq,wall_ms,ns,kind,raw in db.execute("SELECT seq,wall_ms,mono_ns,kind,payload FROM events ORDER BY seq"):
             if seq!=counts["records"]+1 or kind not in KINDS or len(raw)>MAX_PAYLOAD or (previous_ns is not None and ns<previous_ns):
                 raise ValueError("invalid archive sequence")
-            payload=json.loads(raw)
-            if not isinstance(payload,dict):raise ValueError("invalid payload")
+            payload=decode_payload(raw)
             if first_ns is None:first_ns=ns
             if speed:
                 delay=(ns-first_ns)/1e9/speed-(clock()-started)
