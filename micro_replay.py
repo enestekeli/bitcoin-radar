@@ -9,11 +9,12 @@ from micro_refill import RefillTracker
 from collections import Counter
 from micro_archive import FORMATS,KINDS,MAX_PAYLOAD,decode_payload
 
-def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patterns=False):
+def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patterns=False,study=None):
     if not math.isfinite(speed) or speed<0:raise ValueError("speed must be finite and nonnegative")
     path=Path(path).resolve(strict=True)
     wall=[0.];mono=[0.]
     book=OrderBook(clock=lambda:mono[0]);flow=TradeFlow(clock=lambda:wall[0])
+    patterns=patterns or study is not None
     tape=MicroTape(wall=lambda:wall[0],mono=lambda:mono[0]) if patterns else None
     refill=RefillTracker(clock=lambda:mono[0]) if patterns else None
     pattern_counts=Counter();sample_counts=Counter();refill_counts=Counter();last_sample=None
@@ -29,14 +30,17 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 counts["depth_updates"]+=1
                 last_mid=float((max(book.bids)+min(book.asks))/2)
                 if refill and not bootstrap:refill.observe(book)
+                if study is not None and not bootstrap:study.depth(round(mono[0]*1e9),book)
         except ResyncRequired:
             book_failed=True;counts["book_gaps"]+=1;last_mid=None
             if refill:refill.reset()
+            if study is not None:study.reset('book_gap')
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
         meta=dict(db.execute("SELECT key,value FROM meta"))
         if meta.get("format") not in FORMATS or meta.get("state") not in ("recording","closed","failed"):
             raise ValueError("unsupported archive")
+        if study is not None and meta["state"]!="closed":raise ValueError("study requires closed capture")
         for seq,wall_ms,ns,kind,raw in db.execute("SELECT seq,wall_ms,mono_ns,kind,payload FROM events ORDER BY seq"):
             if seq!=counts["records"]+1 or kind not in KINDS or len(raw)>MAX_PAYLOAD or (previous_ns is not None and ns<previous_ns):
                 raise ValueError("invalid archive sequence")
@@ -52,6 +56,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 book.reset();flow.reset();last_mid=None;counts["sessions"]+=1
                 if tape:tape.reset("session_begin");last_sample=None
                 if refill:refill.reset()
+                if study is not None:study.reset("session_begin")
             elif not in_session:
                 raise ValueError("event outside session")
             elif kind=="session_end":
@@ -59,6 +64,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 counts["ended_sessions"]+=1
                 if tape:tape.reset("session_end")
                 if refill:refill.reset()
+                if study is not None:study.reset("session_end")
             elif kind=="snapshot":
                 if loaded:raise ValueError("duplicate snapshot")
                 loaded=True;counts["snapshots"]+=1
@@ -90,10 +96,12 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                                 for c in p["candidates"]:pattern_counts[c["kind"]]+=1
                                 f=refill.report();refill_counts[f["status"]]+=1
                                 for c in f["candidates"]:refill_counts[c["side"]+"_candidate_samples"]+=1
+                                if study is not None:study.sample(ns,p,f)
                 except FlowGap:
                     counts["trade_gaps"]+=1
                     if tape:tape.reset("trade_gap")
                     if refill:refill.reset()
+                    if study is not None:study.reset("trade_gap")
             else:raise ValueError("unknown event")
             if on_event:on_event(dict(seq=seq,wall_ms=wall_ms,elapsed_ms=(ns-first_ns)/1e6,kind=kind,
                                       mid=last_mid,book_synchronized=book.synchronized and not book_failed,
@@ -103,6 +111,9 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 scope="Local arrival-order replay; missing periods are not filled. No orders, backtest returns or full exchange history.")
     if patterns:result["patterns"]=dict(version="micro-patterns-v1",samples=dict(sample_counts),candidate_samples=dict(pattern_counts),scope="First accepted trade arrival per second; overlapping samples are not independent events or performance.")
     if patterns:result["refill"]=dict(version="best-level-refill-v1",samples=dict(refill_counts),scope="Overlapping descriptive observations; not proven iceberg orders or outcomes.")
+    if study is not None:
+        study.reset("archive_end")
+        result["study"]=study.report()
     return result
 
 def main():
