@@ -31,6 +31,7 @@ from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
 from prospective_coverage import CoverageLog
 from prospective_resolver import OutcomeResolver
+from micro_archive import ArchiveRecorder
 from research_mode import shadow_enabled, auto_enabled, local_status
 import time
 import os,threading
@@ -64,6 +65,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path=='/':
                 data=(ROOT/'index.html').read_bytes(); content='text/html; charset=utf-8'; code=200
+            elif url.path=='/api/micro-archive':
+                result=LIVE.archive.report() if LIVE.archive is not None else {'state':'disabled'}
+                data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/research-status':
                 result=local_status(ROOT/'opportunities.sqlite3',AUTO)
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
@@ -206,6 +210,8 @@ if __name__=='__main__':
     ALERT_WORKER=AlertWorker(ALERTS);ALERT_WORKER.start()
     WATCH_SCANNER=WatchScanner(WATCH,get,alerts=ALERTS);WATCH_SCANNER.start()
     WATCH_SECURITY=WatchSecurity(WATCH,get,alerts=ALERTS);WATCH_SECURITY.start()
+    if os.environ.get('BITCOIN_RADAR_RECORD_MICRO')=='1':
+        LIVE.archive=ArchiveRecorder(ROOT/'micro_data');LIVE.archive.start()
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
@@ -240,3 +246,4 @@ if __name__=='__main__':
         server.server_close()
         log_event('app','stopping')
         resolver.stop();RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
+        if LIVE.archive is not None:LIVE.archive.close()

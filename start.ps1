@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [int]$SoakMinutes=0, [switch]$SoakMarket)
+param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [int]$SoakMinutes=0, [switch]$SoakMarket)
 $ErrorActionPreference = 'Stop'
+if ($RecordMicro -and -not $ResearchObserve) { throw '-RecordMicro requires -ResearchObserve.' }
 Set-Location $PSScriptRoot
 $Python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path $Python)) { throw 'Run .\setup.ps1 first.' }
@@ -10,13 +11,16 @@ elseif ($ResearchStress) { & $Python -m scripts.prospective_stress }
 elseif ($ResearchReview) { & $Python prospective_review.py opportunities.sqlite3 }
 elseif ($ResearchObserve) {
     $Previous = $env:BITCOIN_RADAR_RESEARCH_SHADOW
+    $PreviousRecord = $env:BITCOIN_RADAR_RECORD_MICRO
     try {
         $env:BITCOIN_RADAR_RESEARCH_SHADOW = '1'
+        $env:BITCOIN_RADAR_RECORD_MICRO = if ($RecordMicro) { '1' } else { '0' }
         Write-Host 'Research shadow only: automatic and manual virtual fills disabled.'
         & $Python app.py
         $ResearchExit = $LASTEXITCODE
     } finally {
         $env:BITCOIN_RADAR_RESEARCH_SHADOW = $Previous
+        $env:BITCOIN_RADAR_RECORD_MICRO = $PreviousRecord
     }
     if ($ResearchExit -ne 0) { exit $ResearchExit }
 }

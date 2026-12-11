@@ -16,3 +16,5 @@ macro_gold.csv
 logs/
 
 quant_data/
+
+micro_data/

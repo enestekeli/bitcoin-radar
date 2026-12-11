@@ -12,7 +12,7 @@ URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt
 
 class LiveMarket:
     def __init__(self, snapshot, connector=None):
-        self.snapshot=snapshot; self.connector=connector
+        self.snapshot=snapshot; self.connector=connector; self.archive=None
         self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker(); self.micro=MicroTape()
         self.lock=threading.Lock(); self.stop_event=threading.Event()
         self.thread=None; self.status='not_started'; self.error=None
@@ -61,6 +61,9 @@ class LiveMarket:
             return dict(status='stale' if self.status=='live' and not book else self.status,
                         book=book,flow=flow,error=self.error)
 
+    def archive_event(self,kind,payload):
+        if self.archive is not None:self.archive.submit(kind,payload)
+
     def session(self,connect):
         self.book.reset(); self.flow.reset(); self.walls.reset(); self.invalidate('connecting')
         ws=connect(URL,timeout=5)
@@ -72,13 +75,18 @@ class LiveMarket:
                 while not self.stop_event.is_set():
                     if time.monotonic()-started>1800:raise ResyncRequired('scheduled snapshot refresh')
                     if not loaded and future.done():
-                        self.book.load_snapshot(future.result())
+                        snapshot=future.result()
+                        self.archive_event('snapshot',snapshot)
+                        self.book.load_snapshot(snapshot)
                         for e in buffer:self.book.apply(e)
                         loaded=True; buffer.clear()
                     if not loaded and time.monotonic()-started>15:raise ResyncRequired('snapshot timeout')
                     raw=ws.recv()
                     if not raw:raise ConnectionError('stream disconnected')
+                    received_wall=time.time_ns()//1_000_000;received_mono=time.monotonic_ns()
                     packet=json.loads(raw); event=packet['data']
+                    if self.archive is not None and event.get('e') in ('depthUpdate','aggTrade'):
+                        self.archive.submit('event',event,received_wall,received_mono)
                     if event.get('e')=='depthUpdate':
                         if loaded:self.book.apply(event)
                         else:
@@ -105,9 +113,12 @@ class LiveMarket:
         delay=1
         while not self.stop_event.is_set():
             start=time.monotonic()
+            self.archive_event('session_begin',{})
+            reason='normal_stop'
             try:self.session(connect)
             except Exception as e:
-                self.invalidate('reconnecting',type(e).__name__)
+                reason=type(e).__name__;self.invalidate('reconnecting',reason)
+            finally:self.archive_event('session_end',{'reason':reason})
             if self.stop_event.is_set():break
             if time.monotonic()-start>60:delay=1
             if self.stop_event.wait(delay):break

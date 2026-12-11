@@ -17,7 +17,7 @@ class AppStartupTests(unittest.TestCase):
             root=Path(d)
             entry=root/"app.py"
             shutil.copyfile(ROOT/"app.py",entry)
-            stack.enter_context(patch.dict(os.environ,{"BITCOIN_RADAR_RESEARCH_SHADOW":"1","BITCOIN_RADAR_AUTO_PAPER":"1","BITCOIN_RADAR_TELEGRAM":"0"}))
+            stack.enter_context(patch.dict(os.environ,{"BITCOIN_RADAR_RESEARCH_SHADOW":"1","BITCOIN_RADAR_AUTO_PAPER":"1","BITCOIN_RADAR_TELEGRAM":"0","BITCOIN_RADAR_RECORD_MICRO":"0"}))
             for name in ("news.NewsCollector","memes.MemeRadar","paper.PaperLedger",
                          "analysis_history.AnalysisHistory","watchlist.Watchlist",
                          "alerts.AlertStore","alerts.AlertWorker","watch_scanner.WatchScanner",
@@ -26,6 +26,8 @@ class AppStartupTests(unittest.TestCase):
                 stack.enter_context(patch(name))
             stack.enter_context(patch("system_log.configure"))
             stack.enter_context(patch("system_log.event"))
+            live_mock=stack.enter_context(patch("live.LiveMarket"))
+            live_mock.return_value.archive=None
             net=stack.enter_context(patch("sources.get",side_effect=AssertionError("network not expected")))
             server=Mock()
             threads=[]
