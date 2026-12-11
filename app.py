@@ -162,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                 if period not in ('tick','100','250','500','1000'):
                     result={'error':'unsupported period'};code=400
                 else:
-                    result=LIVE.micro.report(period);code=200
+                    result=LIVE.micro.report(period);result['refill']=LIVE.refill.report();code=200
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8'
             elif url.path=='/api/live':
                 data=json.dumps(dict(LIVE.report(),liquidations=LIQ.report()),allow_nan=False).encode();content='application/json; charset=utf-8';code=200

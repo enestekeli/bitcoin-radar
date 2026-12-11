@@ -5,6 +5,7 @@ from pathlib import Path
 from orderbook import OrderBook,ResyncRequired
 from tradeflow import TradeFlow,FlowGap
 from microstructure import MicroTape
+from micro_refill import RefillTracker
 from collections import Counter
 from micro_archive import FORMATS,KINDS,MAX_PAYLOAD,decode_payload
 
@@ -14,20 +15,23 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
     wall=[0.];mono=[0.]
     book=OrderBook(clock=lambda:mono[0]);flow=TradeFlow(clock=lambda:wall[0])
     tape=MicroTape(wall=lambda:wall[0],mono=lambda:mono[0]) if patterns else None
-    pattern_counts=Counter();sample_counts=Counter();last_sample=None
+    refill=RefillTracker(clock=lambda:mono[0]) if patterns else None
+    pattern_counts=Counter();sample_counts=Counter();refill_counts=Counter();last_sample=None
     pending=[];in_session=False;loaded=False;book_failed=False
     counts=dict(records=0,sessions=0,ended_sessions=0,snapshots=0,depth_updates=0,
                 accepted_trades=0,trade_gaps=0,book_gaps=0)
     previous_ns=None;first_ns=None;started=clock();last_mid=None
-    def apply_depth(e):
+    def apply_depth(e,bootstrap=False):
         nonlocal book_failed,last_mid
         if book_failed:return
         try:
             if book.apply(e):
                 counts["depth_updates"]+=1
                 last_mid=float((max(book.bids)+min(book.asks))/2)
+                if refill and not bootstrap:refill.observe(book)
         except ResyncRequired:
             book_failed=True;counts["book_gaps"]+=1;last_mid=None
+            if refill:refill.reset()
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
         meta=dict(db.execute("SELECT key,value FROM meta"))
@@ -47,18 +51,20 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 in_session=True;loaded=False;book_failed=False;pending=[]
                 book.reset();flow.reset();last_mid=None;counts["sessions"]+=1
                 if tape:tape.reset("session_begin");last_sample=None
+                if refill:refill.reset()
             elif not in_session:
                 raise ValueError("event outside session")
             elif kind=="session_end":
                 in_session=False;book.reset();flow.reset();pending=[];last_mid=None
                 counts["ended_sessions"]+=1
                 if tape:tape.reset("session_end")
+                if refill:refill.reset()
             elif kind=="snapshot":
                 if loaded:raise ValueError("duplicate snapshot")
                 loaded=True;counts["snapshots"]+=1
                 try:
                     book.load_snapshot(payload)
-                    for e in pending:apply_depth(e)
+                    for e in pending:apply_depth(e,bootstrap=True)
                 except ResyncRequired:
                     book_failed=True;counts["book_gaps"]+=1
                 pending=[]
@@ -73,7 +79,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                     if flow.apply(payload):
                         counts["accepted_trades"]+=1
                         if tape:
-                            tape.record(payload)
+                            tape.record(payload);refill.trade(payload)
                             second=wall_ms//1000
                             if last_sample is None or second>last_sample:
                                 last_sample=second
@@ -82,9 +88,12 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                                 for key in ("absorption_status","sweep_status"):
                                     sample_counts[key+"_"+p[key]]+=1
                                 for c in p["candidates"]:pattern_counts[c["kind"]]+=1
+                                f=refill.report();refill_counts[f["status"]]+=1
+                                for c in f["candidates"]:refill_counts[c["side"]+"_candidate_samples"]+=1
                 except FlowGap:
                     counts["trade_gaps"]+=1
                     if tape:tape.reset("trade_gap")
+                    if refill:refill.reset()
             else:raise ValueError("unknown event")
             if on_event:on_event(dict(seq=seq,wall_ms=wall_ms,elapsed_ms=(ns-first_ns)/1e6,kind=kind,
                                       mid=last_mid,book_synchronized=book.synchronized and not book_failed,
@@ -93,6 +102,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 duration_seconds=(previous_ns-first_ns)/1e9 if first_ns is not None else 0,
                 scope="Local arrival-order replay; missing periods are not filled. No orders, backtest returns or full exchange history.")
     if patterns:result["patterns"]=dict(version="micro-patterns-v1",samples=dict(sample_counts),candidate_samples=dict(pattern_counts),scope="First accepted trade arrival per second; overlapping samples are not independent events or performance.")
+    if patterns:result["refill"]=dict(version="best-level-refill-v1",samples=dict(refill_counts),scope="Overlapping descriptive observations; not proven iceberg orders or outcomes.")
     return result
 
 def main():
