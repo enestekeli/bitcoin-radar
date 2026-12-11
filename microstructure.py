@@ -3,6 +3,7 @@ import math
 import threading
 import time
 from collections import deque, defaultdict
+from micro_patterns import evaluate
 
 class MicroTape:
     def __init__(self,capacity=12000,wall=time.time,mono=time.monotonic):
@@ -23,6 +24,13 @@ class MicroTape:
             if self.first_ms is None:self.first_ms=t
             self.rows.append((t,price,qty,quote,"sell" if event["m"] else "buy"))
             self.last_received=self.mono();self.status="observed"
+
+    def patterns(self):
+        now=round(self.wall()*1000)
+        with self.lock:
+            age=(self.mono()-self.last_received)*1000 if self.last_received is not None else None
+            rows=list(self.rows) if self.status=='observed' and age is not None and 0<=age<=2000 else []
+        return evaluate(rows,now)
 
     def report(self,period="250"):
         if period not in ("tick","100","250","500","1000"):raise ValueError("period")
@@ -57,6 +65,7 @@ class MicroTape:
         complete=first<=now-10000 and rows[0][0]<=now-10000
         return dict(status="observed",period=period,start_ms=start,end_ms=end,receive_age_ms=age,
                     last_price=rows[-1][1],bars=bars,full_10s=complete,buy_quote=buy,sell_quote=sell,
+                    patterns=evaluate(rows if age<=2000 else [],now),
                     footprint=[dict(low=k,buy_quote=bins[k][0],sell_quote=bins[k][1]) for k in top],
                     footprint_truncated=len(bins)>30,
                     trades=[dict(t=z[0],price=z[1],qty=z[2],side=z[4]) for z in reversed(rows[-40:])],
