@@ -1,0 +1,3 @@
+# Browser replay
+
+Separate Piyasa Replay workspace. Lists closed/failed local shards, displays recording status, plays bounded raw event projections at 1x/10x/100x with pause, restart and single-step. UI has a 200-record page, 200 raw trade prices and 40 recent event rows; does not poll playback outside the workspace. Browser clock and network/render overhead limit timing fidelity. Session boundaries clear the chart. The chart is event-indexed, not an exchange-time axis. Raw events are not sequence-validated trades or reconstructed order books; offline replay provides validation. No trading logic or frozen study changes. Browser smoke includes fixture load, step and playback end.
