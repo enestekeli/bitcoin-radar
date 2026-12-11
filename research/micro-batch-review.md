@@ -1,0 +1,5 @@
+# Batch micro review
+
+After capture files are closed, pass 1–100 paths to micro_review.py with optional --output NEW.json. Each capture is replayed independently using fixed candidate and control cohorts, all cost and horizon variants. SHA-256 fingerprints identify byte-for-byte duplicates and check stability during replay. Invalid and nonclosed files are excluded explicitly. Any overlapping wall-clock capture intervals (including equal endpoints), backward wall-clock steps or unusable time bounds disable pooling; individual reports remain available. Different archive files may still contain duplicated exchange data; byte hashes do not detect all logical duplicates. No interpolation or carryover between files.
+
+Pooled means and fractions use resolved counts; missing counts remain separate. Block differences are weighted by matched block counts; no pooled median or significance claim. Terminal summary and optional full JSON are offline, no network. The report is descriptive and cannot validate an edge; independent future test data, market regime controls, statistical design and fill-model validation remain necessary. Existing 4h prospective study is untouched.
