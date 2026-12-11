@@ -21,7 +21,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
     pending=[];in_session=False;loaded=False;book_failed=False
     counts=dict(records=0,sessions=0,ended_sessions=0,snapshots=0,depth_updates=0,
                 accepted_trades=0,trade_gaps=0,book_gaps=0)
-    previous_ns=None;first_ns=None;started=clock();last_mid=None
+    previous_ns=None;first_ns=None;previous_wall=None;first_wall=None;last_wall=None;wall_backsteps=0;arrival_gaps=0;largest_gap=0;started=clock();last_mid=None
     def apply_depth(e,bootstrap=False):
         nonlocal book_failed,last_mid
         if book_failed:return
@@ -45,7 +45,12 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
             if seq!=counts["records"]+1 or kind not in KINDS or len(raw)>MAX_PAYLOAD or (previous_ns is not None and ns<previous_ns):
                 raise ValueError("invalid archive sequence")
             payload=decode_payload(raw)
-            if first_ns is None:first_ns=ns
+            if first_ns is None:first_ns=ns;first_wall=wall_ms
+            if previous_wall is not None and wall_ms<previous_wall:wall_backsteps+=1
+            if previous_ns is not None:
+                gap=ns-previous_ns;largest_gap=max(largest_gap,gap)
+                if gap>1_000_000_000:arrival_gaps+=1
+            previous_wall=wall_ms;last_wall=wall_ms
             if speed:
                 delay=(ns-first_ns)/1e9/speed-(clock()-started)
                 if delay>0:sleep(delay)
@@ -109,9 +114,13 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
     result=dict(**counts,capture_state=meta["state"],clean_end=meta["state"]=="closed" and not in_session,
                 duration_seconds=(previous_ns-first_ns)/1e9 if first_ns is not None else 0,
                 scope="Local arrival-order replay; missing periods are not filled. No orders, backtest returns or full exchange history.")
+    result["capture_quality"]=dict(first_wall_ms=first_wall,last_wall_ms=last_wall,wall_backsteps=wall_backsteps,
+        arrival_gaps_over_1s=arrival_gaps,largest_arrival_gap_ms=largest_gap/1e6,
+        scope="All recorded events, including reconnect and shutdown boundaries; gaps do not estimate lost events.")
     if patterns:result["patterns"]=dict(version="micro-patterns-v1",samples=dict(sample_counts),candidate_samples=dict(pattern_counts),scope="First accepted trade arrival per second; overlapping samples are not independent events or performance.")
     if patterns:result["refill"]=dict(version="best-level-refill-v1",samples=dict(refill_counts),scope="Overlapping descriptive observations; not proven iceberg orders or outcomes.")
     if study is not None:
+        if not result["clean_end"]:raise ValueError("study requires complete session boundaries")
         study.reset("archive_end")
         result["study"]=study.report()
     return result

@@ -1,5 +1,6 @@
 """Offline fixed-rule microstructure markout research; no live execution or strategy promotion."""
 import argparse,json,math
+from statistics import median
 from collections import Counter,defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,8 @@ QTY=.01
 NS=1_000_000_000
 WAIT_NS=NS
 COOLDOWN_NS=20*NS
+BLOCK_NS=300*NS
+CONTROL_VERSION='micro-controls-v1'
 DIRECTIONS={"sell_absorption":1,"buy_absorption":-1,"down_sweep_reclaim":1,
             "up_sweep_reclaim":-1,"bid_refill":1,"ask_refill":-1}
 
@@ -38,15 +41,17 @@ def economics(entry,exit,side,cost):
                 slippage_cost_bps=touch-after_slip,fee_cost_bps=fee,net_bps=after_slip-fee)
 
 class MarkoutStudy:
-    def __init__(self):
+    def __init__(self,controls=False):
         self.pending=[];self.last_quote=None;self.last_ns=None
         self.active=set();self.last_candidate={}
         self.samples=Counter();self.groups=defaultdict(Counter);self.sums=defaultdict(Counter)
+        self.controls=controls;self.control_slots={};self.blocks=defaultdict(lambda:defaultdict(Counter));self.quality=Counter()
 
     @staticmethod
-    def key(p):return (p["kind"],p["cost"].name,p["horizon"])
+    def key(p):return (("control:" if p.get("control") else "")+p["kind"],p["cost"].name,p["horizon"])
 
     def reset(self,reason):
+        self.quality["reset_"+reason]+=1
         for p in self.pending:
             self.groups[self.key(p)]["missing_"+reason]+=1
         self.pending=[];self.last_quote=None;self.last_ns=None
@@ -65,6 +70,7 @@ class MarkoutStudy:
         if not all(math.isfinite(v) and v>0 for v in q) or q[0]>=q[1]:
             self.reset("invalid_book");return
         self.last_ns=ns;self.last_quote=q
+        self.quality["usable_depth_updates"]+=1
         keep=[]
         for p in self.pending:
             g=self.groups[self.key(p)]
@@ -88,7 +94,20 @@ class MarkoutStudy:
                 sums.update(econ)
                 sums["entry_delay_ms"]+=(p["entry_ns"]-p["signal_ns"])/1e6
                 sums["exit_lateness_ms"]+=(ns-target)/1e6
+                if self.controls:
+                    b=self.blocks[self.key(p)][p["signal_ns"]//BLOCK_NS]
+                    b["resolved"]+=1;b["gross_bps"]+=econ["gross_bps"];b["net_bps"]+=econ["net_bps"]
         self.pending=keep
+
+    def _schedule(self,kind,ns,control=False):
+        for cost in COSTS:
+            for horizon in HORIZONS:
+                p=dict(kind=kind,side=DIRECTIONS[kind],cost=cost,horizon=horizon,
+                       signal_ns=ns,target=ns+cost.latency_ms*1_000_000,entry=None,control=control)
+                g=self.groups[self.key(p)];g["candidates"]+=1
+                if self.last_ns is None or not 0<=ns-self.last_ns<=WAIT_NS:
+                    g["missing_signal_quote"]+=1
+                else:self.pending.append(p)
 
     def sample(self,ns,patterns,refill):
         self.samples["samples"]+=1
@@ -104,44 +123,74 @@ class MarkoutStudy:
         rising=present-self.active
         self.active=(self.active-valid)|present
         for kind in sorted(valid):self.samples[kind+"_eligible_samples"]+=1
+        if self.controls:
+            for kind in sorted(valid-present):
+                slot=ns//COOLDOWN_NS
+                if self.control_slots.get(kind)==slot:continue
+                self.control_slots[kind]=slot
+                self.samples[kind+"_control_episodes"]+=1
+                self._schedule(kind,ns,control=True)
         for kind in sorted(rising):
             if ns-self.last_candidate.get(kind,-COOLDOWN_NS)<COOLDOWN_NS:
                 self.samples[kind+"_cooldown_suppressed"]+=1;continue
             self.last_candidate[kind]=ns;self.samples[kind+"_episodes"]+=1
-            for cost in COSTS:
-                for horizon in HORIZONS:
-                    p=dict(kind=kind,side=DIRECTIONS[kind],cost=cost,horizon=horizon,
-                           signal_ns=ns,target=ns+cost.latency_ms*1_000_000,entry=None)
-                    g=self.groups[self.key(p)];g["candidates"]+=1
-                    if self.last_ns is None or not 0<=ns-self.last_ns<=WAIT_NS:
-                        g["missing_signal_quote"]+=1
-                    else:self.pending.append(p)
+            self._schedule(kind,ns)
 
-    def report(self):
+    def _group_report(self,control=False):
         groups=[]
         for kind in DIRECTIONS:
             for cost in COSTS:
                 for horizon in HORIZONS:
-                    key=(kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
+                    key=(("control:" if control else "")+kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
                     missing={k:v for k,v in sorted(g.items()) if k.startswith("missing_")}
                     fields=("gross_bps","spread_cost_bps","slippage_cost_bps","fee_cost_bps","net_bps","entry_delay_ms","exit_lateness_ms")
                     groups.append(dict(kind=kind,direction="up" if DIRECTIONS[kind]==1 else "down",scenario=cost.name,
                         horizon_seconds=horizon,candidates=g["candidates"],entries=g["entries"],resolved=n,
                         missing=missing,pending=sum(self.key(p)==key for p in self.pending),
+                        resolution_fraction=n/g["candidates"] if g["candidates"] else None,
                         positive_net_fraction=g["positive_net"]/n if n else None,
                         means={k:s[k]/n if n else None for k in fields}))
-        return dict(version=VERSION,qty_btc=QTY,horizons_seconds=list(HORIZONS),
+        return groups
+
+    def _comparisons(self):
+        rows=[]
+        for kind in DIRECTIONS:
+            for cost in COSTS:
+                for horizon in HORIZONS:
+                    key=(kind,cost.name,horizon);other=("control:"+kind,cost.name,horizon)
+                    a,b=self.blocks[key],self.blocks[other]
+                    matched=sorted(a.keys() & b.keys())
+                    def deltas(field):return [a[k][field]/a[k]["resolved"]-b[k][field]/b[k]["resolved"] for k in matched]
+                    net=deltas("net_bps");gross=deltas("gross_bps")
+                    rows.append(dict(kind=kind,scenario=cost.name,horizon_seconds=horizon,
+                        matched_blocks=len(matched),candidate_resolved_in_blocks=sum(a[k]["resolved"] for k in matched),
+                        control_resolved_in_blocks=sum(b[k]["resolved"] for k in matched),
+                        mean_net_difference_bps=sum(net)/len(net) if net else None,
+                        median_net_difference_bps=median(net) if net else None,
+                        mean_gross_difference_bps=sum(gross)/len(gross) if gross else None,
+                        positive_difference_blocks=sum(x>0 for x in net)))
+        return rows
+
+    def report(self):
+        groups=self._group_report()
+        result=dict(version=VERSION,qty_btc=QTY,horizons_seconds=list(HORIZONS),
             costs=[vars(c) for c in COSTS],samples=dict(self.samples),groups=groups,
-            scope="Conditional descriptive markouts of observed episodes, not a portfolio backtest. Down direction is a hypothetical symmetric exposure, not executable spot short. Assumed fills at observed top, no queue or market impact. No baseline, statistical inference or promotion.")
+            scope="Conditional descriptive markouts of observed episodes, not a portfolio backtest. Down direction is a hypothetical symmetric exposure, not executable spot short. Assumed fills at observed top, no queue or market impact. No statistical inference or promotion.",quality=dict(self.quality))
+        if self.controls:
+            result["control"]=dict(version=CONTROL_VERSION,slot_seconds=20,block_seconds=300,
+                groups=self._group_report(control=True),comparisons=self._comparisons(),
+                scope="First evaluated absence per type per fixed local 20s slot. Same direction, entry, exit and cost rules. Equal-weight mean differences across local 5-minute blocks with both resolved cohorts; descriptive only, not independent or causal estimates. Other events may be present.")
+        return result
 
 def main():
     from micro_replay import replay
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive",type=Path);p.add_argument("--output",type=Path)
+    p.add_argument("--controls",action="store_true",help="compare with fixed-schedule evaluated absence samples")
     args=p.parse_args()
     if args.output and (args.output.suffix.lower()!=".json" or args.output.exists()):
         p.error("output must be a new .json file")
-    result=replay(args.archive,study=MarkoutStudy())
+    result=replay(args.archive,study=MarkoutStudy(controls=args.controls))
     report=json.dumps(result,indent=2,allow_nan=False)
     if args.output:
         with args.output.open("x",encoding="utf-8") as f:f.write(report+"\n")
