@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [switch]$MicroStress, [int]$MicroEvents=100000, [int]$MicroRate=2000, [int]$SoakMinutes=0, [switch]$SoakMarket)
+param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [switch]$MicroShadow, [switch]$MicroStress, [int]$MicroEvents=100000, [int]$MicroRate=2000, [int]$SoakMinutes=0, [switch]$SoakMarket)
 $ErrorActionPreference = 'Stop'
+if ($MicroShadow -and (-not $ResearchObserve -or -not $RecordMicro)) { throw '-MicroShadow requires -ResearchObserve -RecordMicro.' }
 if ($RecordMicro -and -not $ResearchObserve) { throw '-RecordMicro requires -ResearchObserve.' }
 Set-Location $PSScriptRoot
 $Python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
@@ -13,15 +14,18 @@ elseif ($ResearchReview) { & $Python prospective_review.py opportunities.sqlite3
 elseif ($ResearchObserve) {
     $Previous = $env:BITCOIN_RADAR_RESEARCH_SHADOW
     $PreviousRecord = $env:BITCOIN_RADAR_RECORD_MICRO
+    $PreviousMicroShadow = $env:BITCOIN_RADAR_MICRO_SHADOW
     try {
         $env:BITCOIN_RADAR_RESEARCH_SHADOW = '1'
         $env:BITCOIN_RADAR_RECORD_MICRO = if ($RecordMicro) { '1' } else { '0' }
+        $env:BITCOIN_RADAR_MICRO_SHADOW = if ($MicroShadow) { '1' } else { '0' }
         Write-Host 'Research shadow only: automatic and manual virtual fills disabled.'
         & $Python app.py
         $ResearchExit = $LASTEXITCODE
     } finally {
         $env:BITCOIN_RADAR_RESEARCH_SHADOW = $Previous
         $env:BITCOIN_RADAR_RECORD_MICRO = $PreviousRecord
+        $env:BITCOIN_RADAR_MICRO_SHADOW = $PreviousMicroShadow
     }
     if ($ResearchExit -ne 0) { exit $ResearchExit }
 }

@@ -13,7 +13,7 @@ URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt
 
 class LiveMarket:
     def __init__(self, snapshot, connector=None):
-        self.snapshot=snapshot; self.connector=connector; self.archive=None
+        self.snapshot=snapshot; self.connector=connector; self.archive=None; self.shadow=None
         self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker(); self.micro=MicroTape(); self.refill=RefillTracker()
         self.lock=threading.Lock(); self.stop_event=threading.Event()
         self.thread=None; self.status='not_started'; self.error=None
@@ -30,6 +30,7 @@ class LiveMarket:
 
     def invalidate(self,status,error=None):
         self.micro.reset(status); self.refill.reset()
+        if self.shadow is not None:self.shadow.reset(status)
         log_event('spot_stream',status,error)
         with self.lock:
             self.status=status; self.error=error
@@ -90,7 +91,9 @@ class LiveMarket:
                         self.archive.submit('event',event,received_wall,received_mono)
                     if event.get('e')=='depthUpdate':
                         if loaded:
-                            if self.book.apply(event):self.refill.observe(self.book)
+                            if self.book.apply(event):
+                                self.refill.observe(self.book)
+                                if self.shadow is not None:self.shadow.depth(received_mono,self.book)
                         else:
                             buffer.append(event)
                             if len(buffer)>2000:raise ResyncRequired('bootstrap buffer overflow')
@@ -98,8 +101,10 @@ class LiveMarket:
                         try:
                             if self.flow.apply(event):
                                 self.micro.record(event);self.refill.trade(event)
+                                if self.shadow is not None:self.shadow.trade(received_mono,received_wall,self.micro,self.refill)
                         except FlowGap:
                             self.micro.reset('trade_gap');self.refill.reset()
+                            if self.shadow is not None:self.shadow.reset('trade_gap')
                     now=time.monotonic()
                     if now-last_publish>=.5:
                         self.publish(); last_publish=now
