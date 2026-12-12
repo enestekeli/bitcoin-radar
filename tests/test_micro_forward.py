@@ -11,7 +11,8 @@ def capture(root,wall):
     a.submit("session_end",{},wall+1000,a.origin+NS);a.close()
     return a.path
 
-def report(winner=None,sha="test"):
+def report(winner=None,sha="test",wall=None):
+    wall=(70000 if sha=="test" else 1000) if wall is None else wall
     groups=[];comparisons=[]
     for k in DIRECTIONS:
         good=k==winner
@@ -19,7 +20,7 @@ def report(winner=None,sha="test"):
         groups.append(dict(kind=k,scenario="moderate",horizon_seconds=5,candidate=a,control=a))
         comparisons.append(dict(kind=k,scenario="moderate",horizon_seconds=5,matched_blocks=25,
                                 mean_net_difference_bps=3. if good else -2.))
-    return dict(excluded=[],sources=[dict(sha256=sha)],pooled=dict(status="descriptive_only",groups=groups,comparisons=comparisons))
+    return dict(excluded=[],sources=[dict(sha256=sha,quality=dict(first_wall_ms=wall,last_wall_ms=wall+1000,wall_backsteps=0))],pooled=dict(status="descriptive_only",groups=groups,comparisons=comparisons))
 
 class ForwardTests(unittest.TestCase):
     def test_windows_and_utc(self):
@@ -48,7 +49,7 @@ class ForwardTests(unittest.TestCase):
     def test_no_candidate_no_test_access(self):
         with tempfile.TemporaryDirectory() as d:
             pth=capture(d,1000)
-            with patch("micro_forward.review",return_value=report()):
+            with patch("micro_forward.review",return_value=report(wall=1000)):
                 p=plan([pth],0,5000,100000)
             with patch("micro_forward.review",side_effect=AssertionError("future accessed")):
                 self.assertEqual(evaluate(p,[])["status"],"no_development_candidate")
@@ -64,3 +65,9 @@ class ForwardTests(unittest.TestCase):
     def test_quality_fail_closed(self):
         r=report("sell_absorption");r["excluded"]=[dict(reason="bad")]
         with self.assertRaises(ValueError):primary_rows(r)
+
+    def test_post_review_bounds_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            train=capture(d,1000)
+            with patch("micro_forward.review",return_value=report("sell_absorption","train",wall=70000)):
+                with self.assertRaisesRegex(ValueError,"outside window"):plan([train],0,5000,100000)

@@ -1,0 +1,3 @@
+# P0 audit: freshness, reset and temporal bounds
+
+Live shadow state observing now requires both usable depth within 1s and accepted trade within 2s, ages reported separately. Cumulative results remain visible while waiting. Wall-clock backsteps reset live detectors and shadow; raw replay resets experimental detectors and counts clock backsteps, formal markout study rejects the file. Replay samples again after a trade gap even within the same second, matching live shadow reset policy. Forward fold revalidates reviewed source bounds after replay. No frozen 4h strategy changes. Live receipt vs processing clock differences, archive failure isolation, persistent shadow reporting, benchmark at production rates and real-data validation remain open.

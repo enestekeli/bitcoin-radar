@@ -55,3 +55,15 @@ class ShadowTests(unittest.TestCase):
         self.trade(NS//2,1000)
         self.assertEqual(self.group()["missing"],{"missing_wall_backstep":1})
         self.assertEqual(self.group()["candidates"],1)
+
+    def test_fresh_trade_alone_does_not_mean_observing(self):
+        self.depth(0);self.trade(0)
+        self.assertEqual(self.s.report()["state"],"observing")
+        self.trade(1500000000,2500)
+        r=self.s.report()
+        self.assertEqual(r["state"],"waiting");self.assertEqual(r["depth_age_ms"],1500)
+        self.depth(3*NS+NS//2)
+        self.t=4*NS
+        self.assertEqual(self.s.report()["state"],"waiting")
+        self.trade(4*NS,5000)
+        self.assertEqual(self.s.report()["state"],"observing")

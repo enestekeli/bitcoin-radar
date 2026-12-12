@@ -46,7 +46,8 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 raise ValueError("invalid archive sequence")
             payload=decode_payload(raw)
             if first_ns is None:first_ns=ns;first_wall=wall_ms
-            if previous_wall is not None and wall_ms<previous_wall:wall_backsteps+=1
+            backstep=previous_wall is not None and wall_ms<previous_wall
+            if backstep:wall_backsteps+=1
             if previous_ns is not None:
                 gap=ns-previous_ns;largest_gap=max(largest_gap,gap)
                 if gap>1_000_000_000:arrival_gaps+=1
@@ -55,6 +56,10 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 delay=(ns-first_ns)/1e9/speed-(clock()-started)
                 if delay>0:sleep(delay)
             previous_ns=ns;wall[0]=wall_ms/1000;mono[0]=ns/1e9;counts["records"]+=1
+            if backstep:
+                if tape:tape.reset("wall_backstep");last_sample=None
+                if refill:refill.reset()
+                if study is not None:study.reset("wall_backstep")
             if kind=="session_begin":
                 if in_session:raise ValueError("nested session")
                 in_session=True;loaded=False;book_failed=False;pending=[]
@@ -104,7 +109,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                                 if study is not None:study.sample(ns,p,f)
                 except FlowGap:
                     counts["trade_gaps"]+=1
-                    if tape:tape.reset("trade_gap")
+                    if tape:tape.reset("trade_gap");last_sample=None
                     if refill:refill.reset()
                     if study is not None:study.reset("trade_gap")
             else:raise ValueError("unknown event")
@@ -121,6 +126,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
     if patterns:result["refill"]=dict(version="best-level-refill-v1",samples=dict(refill_counts),scope="Overlapping descriptive observations; not proven iceberg orders or outcomes.")
     if study is not None:
         if not result["clean_end"]:raise ValueError("study requires complete session boundaries")
+        if wall_backsteps:raise ValueError("study requires nondecreasing wall clock")
         study.reset("archive_end")
         result["study"]=study.report()
     return result

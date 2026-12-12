@@ -73,7 +73,7 @@ class LiveMarket:
             self.invalidate('warming_up')
             with ThreadPoolExecutor(max_workers=1) as ex:
                 future=ex.submit(self.snapshot); buffer=[]; loaded=False
-                started=time.monotonic(); last_publish=0
+                started=time.monotonic(); last_publish=0; previous_wall=None
                 while not self.stop_event.is_set():
                     if time.monotonic()-started>1800:raise ResyncRequired('scheduled snapshot refresh')
                     if not loaded and future.done():
@@ -89,6 +89,10 @@ class LiveMarket:
                     packet=json.loads(raw); event=packet['data']
                     if self.archive is not None and event.get('e') in ('depthUpdate','aggTrade'):
                         self.archive.submit('event',event,received_wall,received_mono)
+                    if previous_wall is not None and received_wall<previous_wall:
+                        self.micro.reset('wall_backstep');self.refill.reset()
+                        if self.shadow is not None:self.shadow.reset('wall_backstep')
+                    previous_wall=received_wall
                     if event.get('e')=='depthUpdate':
                         if loaded:
                             if self.book.apply(event):

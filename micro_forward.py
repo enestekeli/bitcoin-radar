@@ -43,6 +43,18 @@ def bounded_paths(paths,start,end):
         resolved.append(p)
     return resolved
 
+def checked_review(paths,start,end):
+    result=review(bounded_paths(paths,start,end))
+    # Revalidate the actual reviewed sources, not only the initial SQLite metadata.
+    # Review computes the digest before/after replay and rejects unstable files.
+    for source in result["sources"]:
+        quality=source.get("quality")
+        if not quality:raise ValueError("reviewed source lacks capture time bounds")
+        first,last=quality["first_wall_ms"],quality["last_wall_ms"]
+        if first is None or last is None or quality["wall_backsteps"] or not start<=first<=last<end:
+            raise ValueError("reviewed capture outside window")
+    return result
+
 def primary_rows(result):
     p=result["pooled"]
     if result["excluded"] or p["status"]!="descriptive_only":
@@ -67,7 +79,7 @@ def select(rows):
 
 def plan(paths,start,cutoff,end):
     w=windows(start,cutoff,end)
-    result=review(bounded_paths(paths,start,cutoff))
+    result=checked_review(paths,start,cutoff)
     rows=primary_rows(result)
     return dict(version=VERSION,windows=w,selected=select(rows),development=rows,
         training_sources=result["sources"],scope="Development choice only. Future test captures have not been replayed by this command. No trading approval.")
@@ -96,7 +108,7 @@ def evaluate(p,paths):
         return dict(version=VERSION,status="no_development_candidate",selected=None,
             scope="No test outcome accessed; fixed development filter failed.")
     w=p["windows"]
-    result=review(bounded_paths(paths,w["test_start_ms"],w["test_end_ms"]))
+    result=checked_review(paths,w["test_start_ms"],w["test_end_ms"])
     old={s["sha256"] for s in p["training_sources"]}
     if old & {s["sha256"] for s in result["sources"]}:raise ValueError("training capture reused")
     rows=primary_rows(result)
