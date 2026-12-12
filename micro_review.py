@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 from micro_markout import MarkoutStudy,DIRECTIONS,COSTS,HORIZONS
 from micro_replay import replay
+from micro_uncertainty import interval
 
 VERSION="micro-batch-review-v1"
 
@@ -27,7 +28,7 @@ def pool_group(rows):
                 positive_net_fraction=sum(r["positive_net_fraction"]*r["resolved"] for r in rows if r["resolved"])/n if n else None,
                 means=means)
 
-def summarize(reports):
+def summarize(reports,uncertainty=False):
     warnings=[];intervals=[]
     for name,result in reports:
         q=result["capture_quality"]
@@ -65,9 +66,11 @@ def summarize(reports):
                     control_resolved_in_blocks=sum(r["control_resolved_in_blocks"] for r in rows),
                     mean_net_difference_bps=mean("mean_net_difference_bps"),mean_gross_difference_bps=mean("mean_gross_difference_bps"),
                     positive_difference_blocks=sum(r["positive_difference_blocks"] for r in rows)))
+                if uncertainty:
+                    comparisons[-1]["uncertainty"]=interval([r.get("block_net_differences",[]) for r in rows])
     return dict(status="descriptive_only",warnings=[],groups=groups,comparisons=comparisons)
 
-def review(paths):
+def review(paths,uncertainty=False):
     if not 1<=len(paths)<=100:raise ValueError("provide 1-100 capture files")
     seen=set();results=[];excluded=[];sources=[]
     for supplied in paths:
@@ -89,7 +92,7 @@ def review(paths):
         except Exception as e:
             # e.g. malformed SQLite file; do not silently count it as valid.
             excluded.append(dict(file=path.name,reason=type(e).__name__))
-    pooled=summarize(results)
+    pooled=summarize(results,uncertainty=uncertainty)
     return dict(version=VERSION,sources=sources,excluded=excluded,pooled=pooled,
                 individual=[dict(file=name,report=result) for name,result in results],
                 scope="One study per closed shard; no carryover across files. Time overlap or wall backsteps prevent pooling. Dedup by full file SHA-256. Other missing data and selection bias remain. No statistical significance, strategy promotion or portfolio backtest.")
@@ -111,9 +114,10 @@ def print_summary(report):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("captures",nargs="+",type=Path);p.add_argument("--output",type=Path)
+    p.add_argument("--uncertainty",action="store_true",help="exploratory clustered bootstrap intervals")
     args=p.parse_args()
     if args.output and (args.output.suffix.lower()!=".json" or args.output.exists()):p.error("output must be a new .json file")
-    result=review(args.captures)
+    result=review(args.captures,uncertainty=args.uncertainty)
     if args.output:
         with args.output.open("x",encoding="utf-8") as f:json.dump(result,f,indent=2,allow_nan=False);f.write("\n")
     print_summary(result)

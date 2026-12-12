@@ -168,7 +168,8 @@ class MarkoutStudy:
                         mean_net_difference_bps=sum(net)/len(net) if net else None,
                         median_net_difference_bps=median(net) if net else None,
                         mean_gross_difference_bps=sum(gross)/len(gross) if gross else None,
-                        positive_difference_blocks=sum(x>0 for x in net)))
+                        positive_difference_blocks=sum(x>0 for x in net),
+                        block_net_differences=[dict(block=k,net_bps=value) for k,value in zip(matched,net)]))
         return rows
 
     def report(self):
