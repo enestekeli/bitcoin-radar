@@ -1,0 +1,3 @@
+# V7 local report panel
+
+Open Mikro araştırma and choose an existing micro_review.py batch JSON (max 32 MiB). File stays in browser, no server upload or replay request. Shows candidate/control resolved counts, net bps, matched block difference/count, optional exploratory interval and missing reasons, filters by scenario/horizon and available regime. Quality exclusions and pooling warnings visible. No data => no invented values. Only batch report v1 supported, not individual or forward-fold reports. Imported report is not independently authenticated; source files and fingerprints must be reviewed separately. No execution or strategy change.
