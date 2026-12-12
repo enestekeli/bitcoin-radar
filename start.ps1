@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [int]$SoakMinutes=0, [switch]$SoakMarket)
+param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [switch]$MicroStress, [int]$MicroEvents=100000, [int]$MicroRate=2000, [int]$SoakMinutes=0, [switch]$SoakMarket)
 $ErrorActionPreference = 'Stop'
 if ($RecordMicro -and -not $ResearchObserve) { throw '-RecordMicro requires -ResearchObserve.' }
 Set-Location $PSScriptRoot
@@ -7,6 +7,7 @@ $Python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path $Python)) { throw 'Run .\setup.ps1 first.' }
 if ($Diagnostics) { & $Python diagnostics.py }
 elseif ($ReplayStress) { & $Python -m scripts.replay_stress --events 60000 }
+elseif ($MicroStress) { & $Python -m scripts.micro_stress --events $MicroEvents --rate $MicroRate }
 elseif ($ResearchStress) { & $Python -m scripts.prospective_stress }
 elseif ($ResearchReview) { & $Python prospective_review.py opportunities.sqlite3 }
 elseif ($ResearchObserve) {

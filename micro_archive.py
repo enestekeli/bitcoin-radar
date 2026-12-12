@@ -39,6 +39,7 @@ class ArchiveRecorder:
         self.lock=threading.Lock();self.done=threading.Event()
         self.path=None;self.thread=None;self.state="not_started";self.error=None
         self.accepted=0;self.committed=0;self.pending_bytes=0;self.last_mono=None
+        self.peak_pending_bytes=0;self.peak_queue_items=0;self.batches=0
         self.origin=time.monotonic_ns()
 
     def _fail(self,reason):
@@ -92,6 +93,8 @@ class ArchiveRecorder:
                 seq=self.accepted+1
                 self.q.put_nowait((size,(seq,wall_ms,mono_ns-self.origin,kind,raw)))
                 self.accepted=seq;self.pending_bytes+=size;self.last_mono=mono_ns
+                self.peak_pending_bytes=max(self.peak_pending_bytes,self.pending_bytes)
+                self.peak_queue_items=max(self.peak_queue_items,self.q.qsize())
                 return True
         except (ValueError,TypeError,OverflowError) as e:
             self._fail(type(e).__name__);return False
@@ -113,7 +116,7 @@ class ArchiveRecorder:
                     with db:
                         db.executemany("INSERT INTO events VALUES (?,?,?,?,?)",[r[:-1]+(encode_payload(r[-1]),) for _,r in batch])
                     with self.lock:
-                        self.committed+=len(batch);self.pending_bytes-=sum(n for n,_ in batch)
+                        self.committed+=len(batch);self.pending_bytes-=sum(n for n,_ in batch);self.batches+=1
                 with self.lock:
                     state="failed" if self.error else "closed"
                 with db:db.execute("UPDATE meta SET value=? WHERE key='state'",(state,))
@@ -137,7 +140,8 @@ class ArchiveRecorder:
         with self.lock:
             result=dict(state=self.state,error=self.error,file=self.path.name if self.path else None,
                         accepted=self.accepted,committed=self.committed,pending_bytes=self.pending_bytes,
-                        max_file_bytes=self.max_bytes)
+                        max_file_bytes=self.max_bytes,peak_pending_bytes=self.peak_pending_bytes,
+                        peak_queue_items=self.peak_queue_items,batches=self.batches)
         try:result["file_bytes"]=self.path.stat().st_size if self.path else 0
         except OSError:result["file_bytes"]=None
         return result
