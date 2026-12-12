@@ -4,6 +4,7 @@ from statistics import median
 from collections import Counter,defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from micro_regime import Regime,REGIMES,VERSION as REGIME_VERSION
 
 VERSION="micro-markout-v1"
 HORIZONS=(1,5,15)
@@ -41,19 +42,27 @@ def economics(entry,exit,side,cost):
                 slippage_cost_bps=touch-after_slip,fee_cost_bps=fee,net_bps=after_slip-fee)
 
 class MarkoutStudy:
-    def __init__(self,controls=False):
+    def __init__(self,controls=False,regimes=False):
         self.pending=[];self.last_quote=None;self.last_ns=None
         self.active=set();self.last_candidate={}
         self.samples=Counter();self.groups=defaultdict(Counter);self.sums=defaultdict(Counter)
         self.controls=controls;self.control_slots={};self.blocks=defaultdict(lambda:defaultdict(Counter));self.quality=Counter()
+        self.regime=Regime() if regimes else None
 
     @staticmethod
     def key(p):return (("control:" if p.get("control") else "")+p["kind"],p["cost"].name,p["horizon"])
 
+    def keys(self,p):
+        key=self.key(p)
+        return (key,(p["regime"]+":"+key[0],*key[1:])) if self.regime is not None else (key,)
+
+    def increment(self,p,field,amount=1):
+        for key in self.keys(p):self.groups[key][field]+=amount
+
     def reset(self,reason):
         self.quality["reset_"+reason]+=1
-        for p in self.pending:
-            self.groups[self.key(p)]["missing_"+reason]+=1
+        if self.regime is not None:self.regime.reset()
+        for p in self.pending:self.increment(p,"missing_"+reason)
         self.pending=[];self.last_quote=None;self.last_ns=None
         self.active.clear();self.last_candidate.clear()
 
@@ -70,47 +79,50 @@ class MarkoutStudy:
         if not all(math.isfinite(v) and v>0 for v in q) or q[0]>=q[1]:
             self.reset("invalid_book");return
         self.last_ns=ns;self.last_quote=q
+        if self.regime is not None:self.regime.observe(ns,(q[0]+q[1])/2)
         self.quality["usable_depth_updates"]+=1
         keep=[]
         for p in self.pending:
-            g=self.groups[self.key(p)]
             target=p["target"]
             if ns<target:keep.append(p);continue
             if ns-target>WAIT_NS:
-                g["missing_quote_timeout"]+=1;continue
+                self.increment(p,"missing_quote_timeout");continue
             side=p["side"]
             entering=p["entry"] is None
             # Entry buy at ask / sell at bid; exit opposite. No depth walking or fabricated fill.
             size=q[3] if (side==1)==entering else q[2]
             if size<QTY:
-                g["missing_top_size"]+=1;continue
+                self.increment(p,"missing_top_size");continue
             if entering:
                 p["entry"]=q;p["entry_ns"]=ns;p["target"]=ns+p["horizon"]*NS
-                g["entries"]+=1;keep.append(p)
+                self.increment(p,"entries");keep.append(p)
             else:
                 econ=economics(p["entry"],q,side,p["cost"])
-                g["resolved"]+=1;g["positive_net"]+=int(econ["net_bps"]>0)
-                sums=self.sums[self.key(p)]
-                sums.update(econ)
-                sums["entry_delay_ms"]+=(p["entry_ns"]-p["signal_ns"])/1e6
-                sums["exit_lateness_ms"]+=(ns-target)/1e6
-                if self.controls:
-                    b=self.blocks[self.key(p)][p["signal_ns"]//BLOCK_NS]
-                    b["resolved"]+=1;b["gross_bps"]+=econ["gross_bps"];b["net_bps"]+=econ["net_bps"]
+                self.increment(p,"resolved");self.increment(p,"positive_net",int(econ["net_bps"]>0))
+                for key in self.keys(p):
+                    sums=self.sums[key]
+                    sums.update(econ)
+                    sums["entry_delay_ms"]+=(p["entry_ns"]-p["signal_ns"])/1e6
+                    sums["exit_lateness_ms"]+=(ns-target)/1e6
+                    if self.controls:
+                        b=self.blocks[key][p["signal_ns"]//BLOCK_NS]
+                        b["resolved"]+=1;b["gross_bps"]+=econ["gross_bps"];b["net_bps"]+=econ["net_bps"]
         self.pending=keep
 
     def _schedule(self,kind,ns,control=False):
         for cost in COSTS:
             for horizon in HORIZONS:
                 p=dict(kind=kind,side=DIRECTIONS[kind],cost=cost,horizon=horizon,
-                       signal_ns=ns,target=ns+cost.latency_ms*1_000_000,entry=None,control=control)
-                g=self.groups[self.key(p)];g["candidates"]+=1
+                       signal_ns=ns,target=ns+cost.latency_ms*1_000_000,entry=None,control=control,
+                       regime=self.regime.classify(ns) if self.regime is not None else None)
+                self.increment(p,"candidates")
                 if self.last_ns is None or not 0<=ns-self.last_ns<=WAIT_NS:
-                    g["missing_signal_quote"]+=1
+                    self.increment(p,"missing_signal_quote")
                 else:self.pending.append(p)
 
     def sample(self,ns,patterns,refill):
         self.samples["samples"]+=1
+        if self.regime is not None:self.samples["regime_"+self.regime.classify(ns)]+=1
         valid=set()
         if patterns.get("absorption_status")=="evaluated":
             valid.update(("sell_absorption","buy_absorption"))
@@ -136,28 +148,28 @@ class MarkoutStudy:
             self.last_candidate[kind]=ns;self.samples[kind+"_episodes"]+=1
             self._schedule(kind,ns)
 
-    def _group_report(self,control=False):
+    def _group_report(self,control=False,prefix=""):
         groups=[]
         for kind in DIRECTIONS:
             for cost in COSTS:
                 for horizon in HORIZONS:
-                    key=(("control:" if control else "")+kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
+                    key=(prefix+("control:" if control else "")+kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
                     missing={k:v for k,v in sorted(g.items()) if k.startswith("missing_")}
                     fields=("gross_bps","spread_cost_bps","slippage_cost_bps","fee_cost_bps","net_bps","entry_delay_ms","exit_lateness_ms")
                     groups.append(dict(kind=kind,direction="up" if DIRECTIONS[kind]==1 else "down",scenario=cost.name,
                         horizon_seconds=horizon,candidates=g["candidates"],entries=g["entries"],resolved=n,
-                        missing=missing,pending=sum(self.key(p)==key for p in self.pending),
+                        missing=missing,pending=sum(key in self.keys(p) for p in self.pending),
                         resolution_fraction=n/g["candidates"] if g["candidates"] else None,
                         positive_net_fraction=g["positive_net"]/n if n else None,
                         means={k:s[k]/n if n else None for k in fields}))
         return groups
 
-    def _comparisons(self):
+    def _comparisons(self,prefix=""):
         rows=[]
         for kind in DIRECTIONS:
             for cost in COSTS:
                 for horizon in HORIZONS:
-                    key=(kind,cost.name,horizon);other=("control:"+kind,cost.name,horizon)
+                    key=(prefix+kind,cost.name,horizon);other=(prefix+"control:"+kind,cost.name,horizon)
                     a,b=self.blocks[key],self.blocks[other]
                     matched=sorted(a.keys() & b.keys())
                     def deltas(field):return [a[k][field]/a[k]["resolved"]-b[k][field]/b[k]["resolved"] for k in matched]
@@ -181,6 +193,10 @@ class MarkoutStudy:
             result["control"]=dict(version=CONTROL_VERSION,slot_seconds=20,block_seconds=300,
                 groups=self._group_report(control=True),comparisons=self._comparisons(),
                 scope="First evaluated absence per type per fixed local 20s slot. Same direction, entry, exit and cost rules. Equal-weight mean differences across local 5-minute blocks with both resolved cohorts; descriptive only, not independent or causal estimates. Other events may be present.")
+        if self.regime is not None:
+            result["regimes"]=dict(version=REGIME_VERSION,groups={label:dict(groups=self._group_report(prefix=label+":"),
+                control=dict(groups=self._group_report(control=True,prefix=label+":"),comparisons=self._comparisons(prefix=label+":")) if self.controls else None)
+                for label in REGIMES},scope="Regime fixed at signal time from last 60 completed local seconds of depth midpoints; unknown is retained. High volatility uses observed midpoint range, not realized variance.")
         return result
 
 def main():
@@ -188,10 +204,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive",type=Path);p.add_argument("--output",type=Path)
     p.add_argument("--controls",action="store_true",help="compare with fixed-schedule evaluated absence samples")
+    p.add_argument("--regimes",action="store_true",help="stratify by trailing depth midpoint regime")
     args=p.parse_args()
     if args.output and (args.output.suffix.lower()!=".json" or args.output.exists()):
         p.error("output must be a new .json file")
-    result=replay(args.archive,study=MarkoutStudy(controls=args.controls))
+    result=replay(args.archive,study=MarkoutStudy(controls=args.controls,regimes=args.regimes))
     report=json.dumps(result,indent=2,allow_nan=False)
     if args.output:
         with args.output.open("x",encoding="utf-8") as f:f.write(report+"\n")

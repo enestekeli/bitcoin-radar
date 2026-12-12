@@ -5,6 +5,7 @@ from pathlib import Path
 from micro_markout import MarkoutStudy,DIRECTIONS,COSTS,HORIZONS
 from micro_replay import replay
 from micro_uncertainty import interval
+from micro_regime import REGIMES
 
 VERSION="micro-batch-review-v1"
 
@@ -70,7 +71,7 @@ def summarize(reports,uncertainty=False):
                     comparisons[-1]["uncertainty"]=interval([r.get("block_net_differences",[]) for r in rows])
     return dict(status="descriptive_only",warnings=[],groups=groups,comparisons=comparisons)
 
-def review(paths,uncertainty=False):
+def review(paths,uncertainty=False,regimes=False):
     if not 1<=len(paths)<=100:raise ValueError("provide 1-100 capture files")
     seen=set();results=[];excluded=[];sources=[]
     for supplied in paths:
@@ -80,7 +81,7 @@ def review(paths,uncertainty=False):
             if sha in seen:
                 excluded.append(dict(file=path.name,reason="duplicate_content"));continue
             seen.add(sha)
-            result=replay(path,study=MarkoutStudy(controls=True))
+            result=replay(path,study=MarkoutStudy(controls=True,regimes=regimes))
             if digest(path)!=sha:
                 excluded.append(dict(file=path.name,reason="file_changed"));continue
             sources.append(dict(file=path.name,sha256=sha,bytes=path.stat().st_size,
@@ -93,6 +94,8 @@ def review(paths,uncertainty=False):
             # e.g. malformed SQLite file; do not silently count it as valid.
             excluded.append(dict(file=path.name,reason=type(e).__name__))
     pooled=summarize(results,uncertainty=uncertainty)
+    if regimes and pooled["status"]=="descriptive_only":
+        pooled["regimes"]={label:summarize([(name,dict(result,study=result["study"]["regimes"]["groups"][label])) for name,result in results],uncertainty=False) for label in REGIMES}
     return dict(version=VERSION,sources=sources,excluded=excluded,pooled=pooled,
                 individual=[dict(file=name,report=result) for name,result in results],
                 scope="One study per closed shard; no carryover across files. Time overlap or wall backsteps prevent pooling. Dedup by full file SHA-256. Other missing data and selection bias remain. No statistical significance, strategy promotion or portfolio backtest.")
@@ -115,9 +118,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("captures",nargs="+",type=Path);p.add_argument("--output",type=Path)
     p.add_argument("--uncertainty",action="store_true",help="exploratory clustered bootstrap intervals")
+    p.add_argument("--regimes",action="store_true",help="stratify by signal-time regime")
     args=p.parse_args()
     if args.output and (args.output.suffix.lower()!=".json" or args.output.exists()):p.error("output must be a new .json file")
-    result=review(args.captures,uncertainty=args.uncertainty)
+    result=review(args.captures,uncertainty=args.uncertainty,regimes=args.regimes)
     if args.output:
         with args.output.open("x",encoding="utf-8") as f:json.dump(result,f,indent=2,allow_nan=False);f.write("\n")
     print_summary(result)
