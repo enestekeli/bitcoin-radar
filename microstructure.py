@@ -29,7 +29,15 @@ class MicroTape:
         now=round(self.wall()*1000)
         with self.lock:
             age=(self.mono()-self.last_received)*1000 if self.last_received is not None else None
-            rows=list(self.rows) if self.status=='observed' and age is not None and 0<=age<=2000 else []
+            rows=[]
+            if self.status=='observed' and age is not None and 0<=age<=2000:
+                cutoff=now//1000*1000-20000
+                # Accepted aggregate trades have nondecreasing exchange time.
+                # Retain one predecessor for the original coverage check.
+                for row in reversed(self.rows):
+                    rows.append(row)
+                    if row[0]<cutoff:break
+                rows.reverse()
         return evaluate(rows,now)
 
     def report(self,period="250"):

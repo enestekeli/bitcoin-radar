@@ -28,7 +28,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
         try:
             if book.apply(e):
                 counts["depth_updates"]+=1
-                last_mid=float((max(book.bids)+min(book.asks))/2)
+                last_mid=float((book.best_bid+book.best_ask)/2)
                 if refill and not bootstrap:refill.observe(book)
                 if study is not None and not bootstrap:study.depth(round(mono[0]*1e9),book)
         except ResyncRequired:

@@ -3,6 +3,7 @@ from collections import deque
 from decimal import Decimal
 from threading import Lock
 from time import monotonic
+from orderbook import best_prices
 
 VERSION="best-level-refill-v1"
 SCOPE="Aggregated depth and trades; cancellations, different traders and batching can explain refills. No order IDs or hidden size."
@@ -32,9 +33,10 @@ class RefillTracker:
                 self._clear()
             if self.started is None:self.started=now
             self.last_depth=now
+            bid,ask=best_prices(book)
             for side,price,levels,boundary in (
-                ("bid",max(book.bids),book.bids,book.bid_boundary),
-                ("ask",min(book.asks),book.asks,book.ask_boundary)):
+                ("bid",bid,book.bids,book.bid_boundary),
+                ("ask",ask,book.asks,book.ask_boundary)):
                 # Never interpret a level outside the initial snapshot coverage.
                 if boundary is None or (side=="bid" and price<boundary) or (side=="ask" and price>boundary):
                     self.levels.pop(side,None);continue

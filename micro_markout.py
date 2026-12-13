@@ -4,6 +4,7 @@ from statistics import median
 from collections import Counter,defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from orderbook import best_prices
 from micro_regime import Regime,REGIMES,VERSION as REGIME_VERSION
 
 VERSION="micro-markout-v1"
@@ -72,7 +73,7 @@ class MarkoutStudy:
             self.reset("depth_gap")
         if not book.synchronized or not book.bids or not book.asks:
             self.reset("invalid_book");return
-        bid,ask=max(book.bids),min(book.asks)
+        bid,ask=best_prices(book)
         if book.bid_boundary is None or book.ask_boundary is None or bid<book.bid_boundary or ask>book.ask_boundary:
             self.reset("uncovered_book");return
         q=(float(bid),float(ask),float(book.bids[bid]),float(book.asks[ask]))

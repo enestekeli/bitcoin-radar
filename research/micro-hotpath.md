@@ -1,0 +1,3 @@
+# Hot-path optimization P1a
+
+OrderBook maintains exact Decimal best bid/ask during accepted updates. An improvement is O(1) per changed level; if the final cached best no longer exists, recompute that side only. Both sides are cleared on resync. The dicts remain producer-owned, read-only for consumers. Refill, markout, offline replay and metrics reuse these prices. Other depth analytics unchanged. MicroTape.patterns copies only the last 20s plus one older predecessor (coverage evidence), with original order and evaluator; accepted trades are time ordered by TradeFlow. No changes to sampling or thresholds. Randomized differential checks compare extrema to full scans and detector results to full-ring inputs. Actual production performance not yet measured.
