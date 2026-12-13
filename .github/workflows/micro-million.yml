@@ -1,0 +1,30 @@
+name: Micro million-event benchmark
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/micro-million.yml'
+permissions:
+  contents: read
+jobs:
+  million:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Capture and replay one million events
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m scripts.micro_stress --events 1000000 --rate 5000 --study | tee micro-million.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: micro-million-report
+          path: micro-million.json
+          if-no-files-found: ignore
+          retention-days: 14

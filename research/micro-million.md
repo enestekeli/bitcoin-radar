@@ -1,0 +1,3 @@
+# Million-event stress run
+
+Separate Micro million-event benchmark workflow, manually dispatchable and triggered on changes to its definition. One million synthetic events, target 5,000 events per second, actual archive writer and study replay enabled. Exact event counts, SQLite integrity, and gap checks determine exit status. Failure is not retried silently. JSON report retained as CI artifact for 14 days. Approximate target pacing is not an achieved throughput claim; this is a synthetic CI workload, not a 24-hour live test or a local Ryzen benchmark. Existing 100k test remains in standard Linux CI.
