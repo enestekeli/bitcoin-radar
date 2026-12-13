@@ -1,5 +1,9 @@
 name: Cross-sectional development
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cross-section.yml'
 permissions:
   contents: read
 jobs:

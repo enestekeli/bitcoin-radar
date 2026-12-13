@@ -1,5 +1,7 @@
 import io,unittest,zipfile,tempfile
 from datetime import date
+from unittest.mock import patch
+from cross_section import run,load_symbol,WARM,END
 from quant_archive import parse_month,checked_symbol
 from cross_section import dependence,correlations,protocol,SYMBOLS,WEEK
 
@@ -35,3 +37,30 @@ class CrossSectionTests(unittest.TestCase):
         rows=correlations(dict(a=a,b=b,c=c))
         self.assertEqual(rows[0]["aligned_days"],30);self.assertAlmostEqual(rows[0]["correlation"],-1)
         self.assertIsNone(rows[1]["correlation"])
+
+    def test_incomplete_basket_never_pooled(self):
+        with tempfile.TemporaryDirectory() as d:
+            r=dict(metrics=dict(buy_hold_return_pct=2),trades=[],equity=[])
+            def load(symbol,*args):
+                if symbol=="ETHUSDT":raise ValueError("missing")
+                return [],200,[]
+            with patch("cross_section.load_symbol",side_effect=load),patch("cross_section.replay",return_value=r):
+                out=run(d)
+            self.assertEqual(out["status"],"incomplete_basket")
+            self.assertEqual(out["attempted_symbols"],10)
+            self.assertEqual(len(out["results"]),9)
+            self.assertEqual(out["failures"][0]["symbol"],"ETHUSDT")
+            self.assertIsNone(out["dependence"])
+            self.assertIsNone(out["daily_return_correlations"])
+    def test_loader_requests_only_fixed_development_months(self):
+        calls=[]
+        def loader(month,root,symbol):
+            calls.append((month,symbol))
+            return [],{}
+        with tempfile.TemporaryDirectory() as d:
+            from pathlib import Path
+            with self.assertRaisesRegex(ValueError,"coverage"):
+                load_symbol("ETHUSDT",Path(d),loader)
+        self.assertEqual(len(calls),38)
+        self.assertEqual(min(x[0] for x in calls),WARM)
+        self.assertTrue(all(m<END and s=="ETHUSDT" for m,s in calls))
