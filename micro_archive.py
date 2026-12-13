@@ -46,6 +46,9 @@ class ArchiveRecorder:
         with self.lock:
             self.error=self.error or reason;self.state="failed";self.done.set()
 
+    def fail(self,reason):
+        self._fail(reason)
+
     def _connect(self):
         db=sqlite3.connect(self.path,timeout=5)
         try:
@@ -121,13 +124,16 @@ class ArchiveRecorder:
                     state="failed" if self.error else "closed"
                 with db:db.execute("UPDATE meta SET value=? WHERE key='state'",(state,))
                 with self.lock:
-                    if not self.error:self.state=state
-        except (OSError,sqlite3.Error) as e:
+                    late_failure=bool(self.error and state=="closed")
+                    if not late_failure:self.state=state
+                if late_failure:
+                    with db:db.execute("UPDATE meta SET value='failed' WHERE key='state'")
+        except Exception as e:
             self._fail(type(e).__name__)
             try:
                 with closing(self._connect()) as db,db:
                     db.execute("UPDATE meta SET value='failed' WHERE key='state'")
-            except (OSError,sqlite3.Error):pass
+            except Exception:pass
 
     def close(self,timeout=15):
         with self.lock:
@@ -191,6 +197,11 @@ class RotatingArchive:
                     cur=self.current
                     if cur is None:return False
             return cur.submit(kind,payload,wall_ms,mono_ns)
+
+    def fail(self,reason):
+        with self.lock:
+            self.error=self.error or reason
+            if self.current:self.current.fail(reason)
 
     def close(self):
         with self.lock:

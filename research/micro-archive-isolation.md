@@ -1,0 +1,3 @@
+# Archive failure isolation
+
+Unexpected producer/rotation exceptions latch a failed recording state and disable further submission attempts without escaping into the live WebSocket loop. Writer exceptions mark the archive failed where SQLite remains writable. On live shutdown timeout, mark capture failed before closing. A close timeout during the final metadata transaction is corrected by the writer if it completes; abrupt process termination can leave a recording/incomplete file. No automatic recovery or deletion. Disk stalls at session-boundary rotation can still delay reconnection; no guarantee against OS hangs or sudden power loss. Existing strategy unchanged.

@@ -13,7 +13,7 @@ URL='wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt
 
 class LiveMarket:
     def __init__(self, snapshot, connector=None):
-        self.snapshot=snapshot; self.connector=connector; self.archive=None; self.shadow=None
+        self.snapshot=snapshot; self.connector=connector; self.archive=None; self.shadow=None; self.archive_error=None
         self.book=OrderBook(); self.flow=TradeFlow(); self.walls=WallTracker(); self.micro=MicroTape(); self.refill=RefillTracker()
         self.lock=threading.Lock(); self.stop_event=threading.Event()
         self.thread=None; self.status='not_started'; self.error=None
@@ -63,8 +63,30 @@ class LiveMarket:
             return dict(status='stale' if self.status=='live' and not book else self.status,
                         book=book,flow=flow,error=self.error)
 
-    def archive_event(self,kind,payload):
-        if self.archive is not None:self.archive.submit(kind,payload)
+    def archive_event(self,kind,payload,wall_ms=None,mono_ns=None):
+        if self.archive is None or self.archive_error:return False
+        try:return self.archive.submit(kind,payload,wall_ms,mono_ns)
+        except Exception as e:
+            self.archive_error=type(e).__name__
+            try:self.archive.fail(self.archive_error)
+            except Exception:pass
+            return False
+
+    def archive_report(self):
+        if self.archive is None:return dict(state="disabled")
+        try:result=self.archive.report()
+        except Exception as e:result=dict(state="failed",error=type(e).__name__)
+        if self.archive_error:result.update(state="failed",error=self.archive_error)
+        return result
+
+    def close_archive(self):
+        if self.archive is None:return
+        try:
+            if self.thread and self.thread.is_alive():
+                self.archive.fail("live_stop_timeout")
+            self.archive.close()
+        except Exception as e:
+            self.archive_error=type(e).__name__
 
     def session(self,connect):
         self.book.reset(); self.flow.reset(); self.walls.reset(); self.invalidate('connecting')
@@ -88,7 +110,7 @@ class LiveMarket:
                     received_wall=time.time_ns()//1_000_000;received_mono=time.monotonic_ns()
                     packet=json.loads(raw); event=packet['data']
                     if self.archive is not None and event.get('e') in ('depthUpdate','aggTrade'):
-                        self.archive.submit('event',event,received_wall,received_mono)
+                        self.archive_event('event',event,received_wall,received_mono)
                     if previous_wall is not None and received_wall<previous_wall:
                         self.micro.reset('wall_backstep');self.refill.reset()
                         if self.shadow is not None:self.shadow.reset('wall_backstep')
