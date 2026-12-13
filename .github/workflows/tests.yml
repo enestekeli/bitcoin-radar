@@ -15,6 +15,8 @@ jobs:
       - run: python -m compileall -q .
       - run: PYTHONPATH=. python scripts/replay_stress.py --events 12000
       - run: python -m scripts.prospective_stress
+      - run: python -m scripts.micro_hotpath_bench
+      - run: python -m scripts.micro_stress --events 100000 --rate 3000 --study
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

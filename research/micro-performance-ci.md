@@ -1,0 +1,3 @@
+# Performance checks
+
+CI runs isolated full-scan versus incremental best-level update comparison and full-ring versus recent detector comparison, followed by 100k synthetic capture + replay with research enabled at target 3000 events/s. No timing threshold; integrity and event counts must pass. Actual timings are environment-specific. Pattern evaluator now partitions directly and skips impossible reclaim paths without changing rules; randomized comparisons against frozen prior detector. TradeFlow reuses Decimal notional. No live data, sampling frequency or strategy change. Million-event and 24h soak remain separate local tests.

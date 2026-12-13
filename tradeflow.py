@@ -32,8 +32,9 @@ class TradeFlow:
             self.prune(now)
             if len(self.events)>=self.max_trades:raise ValueError('trade capacity exceeded')
             if self.started is None:self.started=ts
-            self.events.append((ts,p,p*q,event['m']))
-            self.cvd_quote+=(-p*q if event['m'] else p*q)
+            quote=p*q
+            self.events.append((ts,p,quote,event['m']))
+            self.cvd_quote+=(-quote if event['m'] else quote)
             self.cvd_base+=(-q if event['m'] else q);self.session_count+=1
             self.last_id=uid; self.last_ts=ts
             return True
