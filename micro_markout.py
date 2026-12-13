@@ -43,7 +43,9 @@ def economics(entry,exit,side,cost):
                 slippage_cost_bps=touch-after_slip,fee_cost_bps=fee,net_bps=after_slip-fee)
 
 class MarkoutStudy:
-    def __init__(self,controls=False,regimes=False):
+    def __init__(self,controls=False,regimes=False,depth_qty=None):
+        if depth_qty is not None and (type(depth_qty) not in (float,int) or not math.isfinite(depth_qty) or not 0<depth_qty<=10):raise ValueError('depth quantity')
+        self.depth_qty=depth_qty
         self.pending=[];self.last_quote=None;self.last_ns=None
         self.active=set();self.last_candidate={}
         self.samples=Counter();self.groups=defaultdict(Counter);self.sums=defaultdict(Counter)
@@ -82,7 +84,7 @@ class MarkoutStudy:
         self.last_ns=ns;self.last_quote=q
         if self.regime is not None:self.regime.observe(ns,(q[0]+q[1])/2)
         self.quality["usable_depth_updates"]+=1
-        keep=[]
+        keep=[];walks={}
         for p in self.pending:
             target=p["target"]
             if ns<target:keep.append(p);continue
@@ -90,15 +92,25 @@ class MarkoutStudy:
                 self.increment(p,"missing_quote_timeout");continue
             side=p["side"]
             entering=p["entry"] is None
-            # Entry buy at ask / sell at bid; exit opposite. No depth walking or fabricated fill.
-            size=q[3] if (side==1)==entering else q[2]
-            if size<QTY:
+            fill=q
+            buy=(side==1)==entering
+            if self.depth_qty is not None:
+                from depth_execution import walk
+                direction="buy" if buy else "sell"
+                if direction not in walks:walks[direction]=walk(book,direction,self.depth_qty)
+                if walks[direction] is None:
+                    self.increment(p,"missing_displayed_depth");continue
+                fill=(*q,walks[direction]["vwap"])
+            elif (q[3] if buy else q[2])<QTY:
                 self.increment(p,"missing_top_size");continue
             if entering:
-                p["entry"]=q;p["entry_ns"]=ns;p["target"]=ns+p["horizon"]*NS
+                p["entry"]=fill;p["entry_ns"]=ns;p["target"]=ns+p["horizon"]*NS
                 self.increment(p,"entries");keep.append(p)
             else:
-                econ=economics(p["entry"],q,side,p["cost"])
+                if self.depth_qty is not None:
+                    from depth_execution import economics as depth_economics
+                    econ=depth_economics(p["entry"],fill,side,p["cost"])
+                else:econ=economics(p["entry"],fill,side,p["cost"])
                 self.increment(p,"resolved");self.increment(p,"positive_net",int(econ["net_bps"]>0))
                 for key in self.keys(p):
                     sums=self.sums[key]
@@ -157,6 +169,7 @@ class MarkoutStudy:
                     key=(prefix+("control:" if control else "")+kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
                     missing={k:v for k,v in sorted(g.items()) if k.startswith("missing_")}
                     fields=("gross_bps","spread_cost_bps","slippage_cost_bps","fee_cost_bps","net_bps","entry_delay_ms","exit_lateness_ms")
+                    if self.depth_qty is not None:fields+=("depth_impact_bps",)
                     groups.append(dict(kind=kind,direction="up" if DIRECTIONS[kind]==1 else "down",scenario=cost.name,
                         horizon_seconds=horizon,candidates=g["candidates"],entries=g["entries"],resolved=n,
                         missing=missing,pending=sum(key in self.keys(p) for p in self.pending),
@@ -190,6 +203,9 @@ class MarkoutStudy:
         result=dict(version=VERSION,qty_btc=QTY,horizons_seconds=list(HORIZONS),
             costs=[vars(c) for c in COSTS],samples=dict(self.samples),groups=groups,
             scope="Conditional descriptive markouts of observed episodes, not a portfolio backtest. Down direction is a hypothetical symmetric exposure, not executable spot short. Assumed fills at observed top, no queue or market impact. No statistical inference or promotion.",quality=dict(self.quality))
+        if self.depth_qty is not None:
+            result.update(version="micro-markout-depth-v1",qty_btc=self.depth_qty,
+                scope="Conditional displayed-depth VWAP markouts at first eligible observed quote after fixed latency; residual slippage and fees assumed separately. No queue, hidden liquidity, market response, actual execution, or spot short. No promotion.")
         if self.controls:
             result["control"]=dict(version=CONTROL_VERSION,slot_seconds=20,block_seconds=300,
                 groups=self._group_report(control=True),comparisons=self._comparisons(),
@@ -206,10 +222,11 @@ def main():
     p.add_argument("archive",type=Path);p.add_argument("--output",type=Path)
     p.add_argument("--controls",action="store_true",help="compare with fixed-schedule evaluated absence samples")
     p.add_argument("--regimes",action="store_true",help="stratify by trailing depth midpoint regime")
+    p.add_argument("--depth-qty",type=float,help="opt-in displayed-depth VWAP model, BTC quantity up to 10")
     args=p.parse_args()
     if args.output and (args.output.suffix.lower()!=".json" or args.output.exists()):
         p.error("output must be a new .json file")
-    result=replay(args.archive,study=MarkoutStudy(controls=args.controls,regimes=args.regimes))
+    result=replay(args.archive,study=MarkoutStudy(controls=args.controls,regimes=args.regimes,depth_qty=args.depth_qty))
     report=json.dumps(result,indent=2,allow_nan=False)
     if args.output:
         with args.output.open("x",encoding="utf-8") as f:f.write(report+"\n")

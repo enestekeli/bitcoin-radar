@@ -66,3 +66,25 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(kept,rows);self.assertFalse(recovered);self.assertEqual(len(outages),1)
         group=next(r for r in aggregate_4h(kept) if r['t']==OUTAGE_PARTIAL)
         self.assertEqual(len(group['execution_bars']),3);self.assertTrue(group['disrupted'])
+
+    def test_late_sol_candle_requires_official_recovery(self):
+        import json
+        d=date(2021,12,1);t=1640318400000
+        source=archive(d)
+        with zipfile.ZipFile(io.BytesIO(source)) as z:
+            rows=list(csv.reader(io.StringIO(z.read(z.namelist()[0]).decode())))
+        row=next(r for r in rows if int(r[0])==t);row[6]="1640322000475"
+        stream=io.StringIO();csv.writer(stream).writerows(rows)
+        out=io.BytesIO();name="SOLUSDT-1h-2021-12.zip"
+        with zipfile.ZipFile(out,"w") as z:z.writestr(name[:-4]+".csv",stream.getvalue())
+        raw=out.getvalue()
+        with self.assertRaises(ValueError):parse_month(raw,d,allow_missing=True,symbol="SOLUSDT")
+        def get(url,limit):
+            if url.endswith("CHECKSUM"):return (digest(raw)+"  "+name).encode()
+            if url.endswith(".zip"):return raw
+            self.assertIn("symbol=SOLUSDT",url);self.assertIn("startTime="+str(t),url)
+            return json.dumps([[t,100,102,99,101,10,t+3599999,1000,10,5,500,0]]).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            r,m=fetch_month(d,tmp,get,symbol="SOLUSDT")
+            self.assertEqual(len(r),744)
+            self.assertEqual(m["rest_recovered"][0]["rejected_archive_row"]["source_end"],1640322000475)

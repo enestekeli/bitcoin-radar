@@ -30,7 +30,7 @@ def checked_symbol(symbol):
     if not isinstance(symbol,str) or not re.fullmatch(r'[A-Z0-9]{2,16}USDT',symbol):raise ValueError('invalid archive symbol')
     return symbol
 
-def parse_month(raw,month,allow_missing=False,symbol='BTCUSDT'):
+def parse_month(raw,month,allow_missing=False,symbol='BTCUSDT',rejected=None):
     checked_symbol(symbol)
     step=3600000;start=ms(month);end=ms(next_month(month))
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -48,8 +48,14 @@ def parse_month(raw,month,allow_missing=False,symbol='BTCUSDT'):
             t//=1000;e//=1000
         expected=t if allow_missing else start+i*step
         scheduled=expected+step-1
-        if not start<=t<end or t%step or (previous is not None and t<=previous) or t!=expected or not (0<=scheduled-e<=60000 or (t==OUTAGE_PARTIAL and t<=e<scheduled)):raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{scheduled}')
+        if not start<=t<end or t%step or (previous is not None and t<=previous) or t!=expected:raise ValueError(f'{month}: invalid row open {t}')
         previous=t
+        if not (0<=scheduled-e<=60000 or (t==OUTAGE_PARTIAL and t<=e<scheduled)):
+            # Specific discovered source anomaly: never normalize a late close into a causal bar.
+            if rejected is not None and allow_missing and symbol=='SOLUSDT' and t==1640318400000 and e==1640322000475:
+                rejected[t]=dict(source_end=e,scheduled_end=scheduled,reason='late_source_close',row_sha256=digest(json.dumps(row,separators=(',',':')).encode()))
+                continue
+            raise ValueError(f'{month}: row {i}, open {t}, close {e}, expected {expected}/{scheduled}')
         # Some source candles end slightly early. Preserve source close, but never
         # expose their signal earlier than the scheduled UTC hour boundary.
         source_ends.append(e);row[0]=t;row[6]=scheduled;normalized.append(row)
@@ -91,10 +97,14 @@ def fetch_month(month,root,get=read,symbol='BTCUSDT'):
         c=get(base+name+'.CHECKSUM',4096);expected=checksum(c,name);raw=get(base+name,2_000_000)
         if digest(raw)!=expected:raise ValueError('download checksum mismatch: '+name)
         # Validate before publication; a crash may leave only one file, which is fetched again.
-        parse_month(raw,month,allow_missing=True,symbol=symbol)
+        parse_month(raw,month,allow_missing=True,symbol=symbol,rejected={})
         for dest,payload in ((p,raw),(side,c)):
             tmp=dest.with_suffix(dest.suffix+'.tmp');tmp.write_bytes(payload);tmp.replace(dest)
-    rows=parse_month(raw,month,allow_missing=True,symbol=symbol);rows,recovered,outages=recover_missing(rows,month,get,symbol=symbol);early=[r['end']-r['source_end'] for r in rows]
+    rejected={}
+    rows=parse_month(raw,month,allow_missing=True,symbol=symbol,rejected=rejected);rows,recovered,outages=recover_missing(rows,month,get,symbol=symbol);early=[r['end']-r['source_end'] for r in rows]
+    for item in recovered:
+        if item['open_ms'] in rejected:item['rejected_archive_row']=rejected[item['open_ms']]
+    if set(rejected)-{item['open_ms'] for item in recovered}:raise ValueError('late archive candle not recovered')
     return rows,dict(month=month.isoformat(),file=name,sha256=expected,early_close_count=sum(x>0 for x in early),max_early_ms=max(early,default=0),rest_recovered=recovered,outages=outages)
 def aggregate_4h(rows):
     from collections import defaultdict
