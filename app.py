@@ -31,6 +31,7 @@ from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
 from prospective_coverage import CoverageLog
 from prospective_resolver import OutcomeResolver
+from prospective_v2 import AuditV2
 from micro_archive import RotatingArchive
 from micro_library import catalog, event_page
 from micro_shadow import MicroShadow
@@ -246,7 +247,16 @@ if __name__=='__main__':
     coverage=CoverageLog(ROOT/'opportunities.sqlite3')
     resolver=OutcomeResolver(ROOT/'opportunities.sqlite3',lambda params:get(BINANCE+'klines',params))
     resolver.start()
+    audit_v2=None
+    if shadow_enabled():
+        try:
+            audit_v2=AuditV2(ROOT/'prospective-v2.sqlite3',lambda params:get(BINANCE+'klines',params),PAPER.top,limits=Limits(trailing=os.environ.get('BITCOIN_RADAR_TRAILING')=='1'))
+            audit_v2.start()
+        except Exception as e:log_event('prospective_v2','start_failed',type(e).__name__)
     def record_coverage(result):
+        if audit_v2 is not None:
+            try:audit_v2.record(result,LIVE.report())
+            except Exception as e:log_event('prospective_v2','record_failed',type(e).__name__)
         try:coverage.record(result)
         except Exception as e:log_event('prospective_coverage','record_failed',type(e).__name__)
     def auto_market():
@@ -273,6 +283,7 @@ if __name__=='__main__':
     finally:
         server.server_close()
         log_event('app','stopping')
+        if audit_v2 is not None:audit_v2.stop()
         resolver.stop();RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
         if LIVE.shadow is not None:LIVE.shadow.close()
         if LIVE.archive is not None:LIVE.close_archive()

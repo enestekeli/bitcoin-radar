@@ -15,6 +15,26 @@ def fresh_frame(f,now):
 def fresh_analysis(m,now):
     a=m.get('analysis') or {}
     return bool(a and 0<=now-a.get('as_of_ms',0)/1000<=5)
+def market_entry_gate(m):
+    a=m.get('analysis') or {};f=m.get('selected') or {};risk=a.get('risk',{})
+    if a.get('assessment')!='reviewable' or a.get('technical_bias')!='bullish' or risk.get('level')!='low' or a.get('blockers') or a.get('missing'):
+        return 'entry gates not met'
+    signal=f.get('strategy_signals',{}).get('adaptive',{})
+    if signal.get('entry') is not True or signal.get('strategy') not in ('trend','mean_reversion','breakout'):
+        return 'adaptive policy abstained'
+    return None
+
+def quote_entry_gate(f,bid,ask,limits):
+    price=float(ask)*(1+float(SLIP));reference=f.get('price');atr=f.get('atr')
+    if not isinstance(reference,(int,float)) or not isinstance(atr,(int,float)) or not all(isfinite(x) and x>0 for x in (reference,atr)):
+        return dict(reason='invalid reference/ATR')
+    if abs(price/reference-1)*10000>limits.max_entry_drift_bps:return dict(reason='entry quote drift')
+    distance=atr*limits.atr_stop
+    if not 0<distance<float(ask):return dict(reason='invalid stop geometry')
+    costs=geometry(float(ask),float(bid),distance,limits.reward_multiple,float(FEE)*10000,float(SLIP)*10000,limits.min_target_cost_multiple)
+    if limits.min_target_cost_multiple>0 and not costs['eligible']:return dict(reason='target cost filter',costs=costs)
+    return dict(reason=None,costs=costs,price=price,distance=distance)
+
 class AutoPaper:
     def __init__(self,path,market_fetch,live_fetch,enabled=False,clock=time.time,interval=60,limits=Limits(),opportunities=None):
         self.ledger=PaperLedger(path,clock=clock);self.limits=limits;self.opportunities=opportunities
@@ -71,22 +91,16 @@ class AutoPaper:
             a=m.get('analysis') or {};f=m.get('selected') or {};now=self.clock()
             if not fresh_analysis(m,now) or not fresh_frame(f,now):return dict(state='skip',reason='stale or missing analysis')
             if account['equity'] is None:return dict(state='skip',reason='fresh mark unavailable')
-            risk=a.get('risk',{})
-            # Keep existing strict research gates, even when that excludes mean reversion entries.
-            if a.get('assessment')!='reviewable' or a.get('technical_bias')!='bullish' or risk.get('level')!='low' or a.get('blockers') or a.get('missing'):return dict(state='skip',reason='entry gates not met')
+            reason=market_entry_gate(m)
+            if reason:return dict(state='skip',reason=reason)
             signal=f.get('strategy_signals',{}).get('adaptive',{})
             strategy=signal.get('strategy')
-            if signal.get('entry') is not True or strategy not in ('trend','mean_reversion','breakout'):return dict(state='skip',reason='adaptive policy abstained')
             limits=self.ledger.limit_status(account['equity'],self.limits,update=True)
             if limits['reasons']:return dict(state='skip',reason='; '.join(limits['reasons']))
             _,bid,bq,ask,aq=self.ledger.top(live)
-            price=float(ask)*(1+float(SLIP));reference=f.get('price');atr=f.get('atr')
-            if not isinstance(reference,(int,float)) or not isinstance(atr,(int,float)) or not all(isfinite(x) and x>0 for x in (reference,atr)):return dict(state='skip',reason='invalid reference/ATR')
-            if abs(price/reference-1)*10000>self.limits.max_entry_drift_bps:return dict(state='skip',reason='entry quote drift')
-            distance=atr*self.limits.atr_stop
-            if not 0<distance<float(ask):return dict(state='skip',reason='invalid stop geometry')
-            costs=geometry(float(ask),float(bid),distance,self.limits.reward_multiple,float(FEE)*10000,float(SLIP)*10000,self.limits.min_target_cost_multiple)
-            if self.limits.min_target_cost_multiple>0 and not costs['eligible']:return dict(state='skip',reason='target cost filter',costs=costs)
+            check=quote_entry_gate(f,bid,ask,self.limits)
+            if check['reason']:return dict(state='skip',**check)
+            price,distance,costs=check['price'],check['distance'],check['costs']
             amount=position_budget(account['cash'],account['equity'],price,distance,float(FEE),float(SLIP),self.limits.max_allocation,self.limits.risk_fraction)
             # Round down to cents and cap by displayed best ask liquidity; no invented deeper fills.
             from math import floor

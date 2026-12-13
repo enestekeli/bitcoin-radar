@@ -24,6 +24,9 @@ def local_status(path,auto,env=None):
     if not Path(path).is_file():
         result["status"]="database_not_initialized"
         return result
-    result["observation"]=review_database(path)
+    result["legacy_observation"]=review_database(path)
+    result["legacy_observation"]["protocol_status"]="superseded_unreachable_auto_4h"
+    from prospective_v2 import review
+    result["observation"]=review(Path(path).parent/'prospective-v2.sqlite3')
     result["status"]="available"
     return result

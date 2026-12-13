@@ -63,8 +63,10 @@ def analyze(rows,interval,now=None):
     signals={k:policy(rows,len(rows)-1,e[21],e[50],atr_series,rs,k) for k in STRATEGIES}
     return dict(strategy_signals=signals,structure=market_structure(rows[-120:]),regime=regime(rows,atr,strength),interval=interval,price=price,direction=direction,rsi=rs[-1],atr=atr,atr_pct=100*atr/price,trend_strength=strength,relative_volume=vr,taker_buy_share=taker,macd_histogram=mac[-1]-sig,support=support,resistance=resistance,ema={str(k):v[-120:] for k,v in e.items()},candles=rows[-120:],bollinger=dict(lower=avg-2*sd,middle=avg,upper=avg+2*sd),rolling_vwap_20=vwap,quote_delta_10=cvd,last_close_ms=rows[-1]['end'])
 
+PREFERRED={'scalp':('1m','3m','5m','15m'),'day':('5m','15m','30m','1h'),'swing':('1h','4h','1d'),'auto':('1m','3m','5m','15m','30m','1h')}
+
 def frame_rank(frames,mode):
-    preferred={'scalp':['1m','3m','5m','15m'],'day':['5m','15m','30m','1h'],'swing':['1h','4h','1d'],'auto':['1m','3m','5m','15m','30m','1h']}[mode]
+    preferred=PREFERRED[mode]
     pool=[f for f in frames if f['interval'] in preferred]
     ranks=[]
     for f in pool:
