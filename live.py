@@ -73,7 +73,7 @@ class LiveMarket:
             return False
 
     def archive_report(self):
-        if self.archive is None:return dict(state="disabled")
+        if self.archive is None:return dict(state="failed",error=self.archive_error) if self.archive_error else dict(state="disabled")
         try:result=self.archive.report()
         except Exception as e:result=dict(state="failed",error=type(e).__name__)
         if self.archive_error:result.update(state="failed",error=self.archive_error)

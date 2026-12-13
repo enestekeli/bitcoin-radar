@@ -34,6 +34,7 @@ from prospective_resolver import OutcomeResolver
 from micro_archive import RotatingArchive
 from micro_library import catalog, event_page
 from micro_shadow import MicroShadow
+from micro_checkpoint import ShadowCheckpoint,history as shadow_history
 from research_mode import shadow_enabled, auto_enabled, local_status
 import time
 import os,threading
@@ -50,6 +51,7 @@ DEPTH_HISTORY=None
 ALERTS=None
 RISK_MONITOR=None
 OPPORTUNITIES=None
+SHADOW_CHECKPOINT=None
 EXPLAIN_LOCK=threading.Lock()
 CAL=EconomicCalendar(get)
 ETF=ETFCollector(get)
@@ -75,8 +77,11 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError,FileNotFoundError):
                     result={'error':'invalid or unavailable closed capture'};code=400
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8'
+            elif url.path=='/api/micro-shadow-history':
+                result=shadow_history(ROOT/'micro_shadow_data');data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/micro-shadow':
                 result=LIVE.shadow.report() if LIVE.shadow is not None else {'state':'disabled'}
+                if SHADOW_CHECKPOINT is not None:result['checkpoint']=SHADOW_CHECKPOINT.report()
                 data=json.dumps(result,allow_nan=False).encode();content='application/json; charset=utf-8';code=200
             elif url.path=='/api/micro-archive':
                 result=LIVE.archive_report()
@@ -232,6 +237,9 @@ if __name__=='__main__':
     if os.environ.get('BITCOIN_RADAR_MICRO_SHADOW')=='1':
         if shadow_enabled() and os.environ.get('BITCOIN_RADAR_RECORD_MICRO')=='1':LIVE.shadow=MicroShadow()
         else:log_event('micro_shadow','disabled','requires research observation and capture')
+    if LIVE.shadow is not None:
+        SHADOW_CHECKPOINT=ShadowCheckpoint(ROOT/'micro_shadow_data',LIVE.shadow,LIVE.archive_report)
+        SHADOW_CHECKPOINT.start()
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
@@ -268,3 +276,4 @@ if __name__=='__main__':
         resolver.stop();RISK_MONITOR.stop();AUTO.stop();WATCH_SECURITY.stop();WATCH_SCANNER.stop();ALERT_WORKER.stop();DEPTH_HISTORY.stop();LIVE.stop();LIQ.stop();NEWS.stop();MEMES.stop()
         if LIVE.shadow is not None:LIVE.shadow.close()
         if LIVE.archive is not None:LIVE.close_archive()
+        if SHADOW_CHECKPOINT is not None:SHADOW_CHECKPOINT.close()

@@ -18,3 +18,5 @@ logs/
 quant_data/
 
 micro_data/
+
+micro_shadow_data/
