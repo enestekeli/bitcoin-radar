@@ -21,7 +21,9 @@ def protocol():
         or epoch_ms(p["observation_start_utc"])!=START or epoch_ms(p["observation_end_utc"])!=END
         or p["minimum_unique_candidates"]!=100 or p["minimum_resolution_fraction"]!=.9
         or p["promotion_authorized"] is not False or p["mode"]!="descriptive_only"
-        or tuple(p["allowed_strategies"])!=STRATEGIES or p["account_gates"]!="not_evaluated"):
+        or tuple(p["allowed_strategies"])!=STRATEGIES or p["account_gates"]!="not_evaluated"
+        or p["deduplication"]!="first exact selected closed candle per interval; including abstention"
+        or p["forward_horizon"]!="three full bars after observation containing bar"):
         raise ValueError("prospective v2 lock changed")
     return p,hashlib.sha256(raw).hexdigest()
 
@@ -145,9 +147,21 @@ def review(path,now_ms=None):
             FROM v2_decisions WHERE observed>=? AND observed<? AND observed<=? GROUP BY interval""",
             (now,now,now,now,START,END,now)).fetchall()
         by=[dict(interval=i,selected=n,candidates=c,mature=m,resolved=r,no_reference=nr) for i,n,c,m,r,nr in rows]
-        decisions={}
-        for raw, in db.execute("SELECT payload FROM v2_decisions WHERE candidate=1 AND observed>=? AND observed<? AND observed<=?",(START,END,now)):
+        decisions={};cohorts={}
+        for i,raw,due,outcome,resolved_ms in db.execute("""SELECT interval,payload,due,outcome_pct,resolved_ms FROM v2_decisions
+            WHERE candidate=1 AND observed>=? AND observed<? AND observed<=?""",(START,END,now)):
             k=json.loads(raw)["decision"];decisions[k]=decisions.get(k,0)+1
+            g=cohorts.setdefault((i,k),dict(interval=i,reason=k,candidates=0,mature=0,resolved=0,positive=0,total=0.))
+            g["candidates"]+=1
+            if due<now:
+                g["mature"]+=1
+                if type(outcome) in (int,float) and math.isfinite(outcome) and resolved_ms is not None and resolved_ms<=now:
+                    g["resolved"]+=1;g["positive"]+=int(outcome>0);g["total"]+=outcome
+        for g in cohorts.values():
+            n=g["resolved"];total=g.pop("total");positive_count=g.pop("positive")
+            g["mean_forward_pct"]=total/n if n else None
+            g["positive_fraction"]=positive_count/n if n else None
+            g["resolution_fraction"]=n/g["mature"] if g["mature"] else None
         poll=db.execute("SELECT COALESCE(SUM(attempts),0),COALESCE(SUM(valid),0),COUNT(*) FROM v2_polls WHERE hour<=?",(now//3600000*3600000,)).fetchone()
     c=sum(x["candidates"] for x in by);m=sum(x["mature"] for x in by);r=sum(x["resolved"] for x in by)
     fraction=r/m if m else None
@@ -155,5 +169,6 @@ def review(path,now_ms=None):
     result.update(status=status,selected_candles=sum(x["selected"] for x in by),unique_candidates=c,mature=m,resolved=r,pending=c-m,
         resolution_fraction=fraction,no_reference=sum(x["no_reference"] for x in by),by_interval=by,
         decisions=[dict(reason=k,count=v) for k,v in sorted(decisions.items())],
+        gate_cohorts=[cohorts[k] for k in sorted(cohorts)],
         coverage=dict(polls=poll[0],valid_polls=poll[1],observed_hours=poll[2]))
     return result

@@ -29,7 +29,6 @@ from alerts import AlertStore,AlertWorker,Telegram
 from risk_monitor import RiskMonitor
 from runtime_metrics import METRICS,measured
 from opportunities import OpportunityLog
-from prospective_coverage import CoverageLog
 from prospective_resolver import OutcomeResolver
 from prospective_v2 import AuditV2
 from micro_archive import RotatingArchive
@@ -244,7 +243,6 @@ if __name__=='__main__':
     LIVE.start();LIQ.start()
     DEPTH_HISTORY=DepthHistory(ROOT/'depth-history.sqlite3',LIVE.report);DEPTH_HISTORY.start()
     OPPORTUNITIES=OpportunityLog(ROOT/'opportunities.sqlite3')
-    coverage=CoverageLog(ROOT/'opportunities.sqlite3')
     resolver=OutcomeResolver(ROOT/'opportunities.sqlite3',lambda params:get(BINANCE+'klines',params))
     resolver.start()
     audit_v2=None
@@ -257,8 +255,6 @@ if __name__=='__main__':
         if audit_v2 is not None:
             try:audit_v2.record(result,LIVE.report())
             except Exception as e:log_event('prospective_v2','record_failed',type(e).__name__)
-        try:coverage.record(result)
-        except Exception as e:log_event('prospective_coverage','record_failed',type(e).__name__)
     def auto_market():
         try:result=market('auto',LIVE,NEWS,CAL,MACRO)
         except Exception as e:

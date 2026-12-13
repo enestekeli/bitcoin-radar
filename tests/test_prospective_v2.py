@@ -51,7 +51,9 @@ class V2Tests(unittest.TestCase):
             a=AuditV2(path,fetch,top,clock=lambda:now[0]/1000)
             a.record(report(now[0],"1m"),{})
             self.assertEqual(a.tick(),0);now[0]=START+240000
-            self.assertEqual(a.tick(),1);self.assertEqual(review(path,now[0])["resolved"],1)
+            self.assertEqual(a.tick(),1);v=review(path,now[0]);self.assertEqual(v["resolved"],1)
+            self.assertEqual(v["gate_cohorts"][0]["resolved"],1)
+            self.assertGreater(v["gate_cohorts"][0]["mean_forward_pct"],0)
     def test_missing_reference_not_fabricated(self):
         with tempfile.TemporaryDirectory() as d:
             now=[START+1000];path=Path(d)/"v2.sqlite3"
