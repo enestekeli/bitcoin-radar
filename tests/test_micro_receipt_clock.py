@@ -26,8 +26,11 @@ class ReceiptClockTests(unittest.TestCase):
         for i in range(1,62):
             b.apply(dict(e="depthUpdate",s="BTCUSDT",U=i+1,u=i+1,b=[],a=[]))
             r.observe(b,now=i*.2)
-        r.trade(dict(p="50000",q=".1",m=True),now=12.2)
-        self.assertEqual(r.report(now=12.2)["status"],"evaluated")
+        # Identical receipt timestamp; avoid a tiny negative float age from
+        # comparing 61*.2 against the independently rounded literal 12.2.
+        stamp=61*.2
+        r.trade(dict(p="50000",q=".1",m=True),now=stamp)
+        self.assertEqual(r.report(now=stamp)["status"],"evaluated")
         self.assertEqual(r.report()["status"],"insufficient")
     def test_profile_cache_bounded_and_equivalent(self):
         profile_key.cache_clear()
