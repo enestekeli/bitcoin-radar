@@ -29,7 +29,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
             if book.apply(e):
                 counts["depth_updates"]+=1
                 last_mid=float((book.best_bid+book.best_ask)/2)
-                if refill and not bootstrap:refill.observe(book)
+                if refill and not bootstrap:refill.observe(book,now=mono[0])
                 if study is not None and not bootstrap:study.depth(round(mono[0]*1e9),book)
         except ResyncRequired:
             book_failed=True;counts["book_gaps"]+=1;last_mid=None
@@ -92,19 +92,19 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                         book_failed=True;pending=[];counts["book_gaps"]+=1
             elif payload.get("e")=="aggTrade":
                 try:
-                    if flow.apply(payload):
+                    if flow.apply(payload,now=wall_ms/1000):
                         counts["accepted_trades"]+=1
                         if tape:
-                            tape.record(payload);refill.trade(payload)
+                            tape.record(payload,received_mono=ns/1e9);refill.trade(payload,now=ns/1e9)
                             second=wall_ms//1000
                             if last_sample is None or second>last_sample:
                                 last_sample=second
-                                p=tape.patterns()
+                                p=tape.patterns(now_ms=wall_ms,received_mono=ns/1e9)
                                 sample_counts["samples"]+=1
                                 for key in ("absorption_status","sweep_status"):
                                     sample_counts[key+"_"+p[key]]+=1
                                 for c in p["candidates"]:pattern_counts[c["kind"]]+=1
-                                f=refill.report();refill_counts[f["status"]]+=1
+                                f=refill.report(now=ns/1e9);refill_counts[f["status"]]+=1
                                 for c in f["candidates"]:refill_counts[c["side"]+"_candidate_samples"]+=1
                                 if study is not None:study.sample(ns,p,f)
                 except FlowGap:

@@ -1,0 +1,3 @@
+# Receipt-clock alignment and profile cache
+
+Accepted live trade validation, tape recording, pattern sampling, and refill matching use explicitly supplied WebSocket receipt time, as in offline replay. UI reports continue using real current time for staleness. This removes a processing-delay-dependent difference, not a proof of full parity: live monotonic timestamps are absolute while archive timestamps are relative, floating seconds may differ at exact boundaries, and live flow metrics may prune between arrivals. Bootstrap and reset behavior remain separately audited. Bounded 4096-entry price-to-profile-bin cache avoids repeating Decimal division for common price levels; volume sums and window scans unchanged. No frozen strategy or thresholds changed.

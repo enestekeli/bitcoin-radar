@@ -44,7 +44,7 @@ class MicroShadow:
                 second=wall_ms//1000
                 if self.last_sample_second is not None and second<=self.last_sample_second:return
                 self.last_sample_second=second
-                self.study.sample(ns,tape.patterns(),refill.report())
+                self.study.sample(ns,tape.patterns(now_ms=wall_ms,received_mono=ns/1e9),refill.report(now=ns/1e9))
             except Exception as e:self._fail(e)
 
     def close(self):

@@ -9,10 +9,10 @@ def book():
     b,a=Decimal("49999"),Decimal("50001")
     return SimpleNamespace(synchronized=True,bids={b:Decimal(1)},asks={a:Decimal(1)},bid_boundary=b,ask_boundary=a)
 class Tape:
-    def patterns(self):
+    def patterns(self,**kwargs):
         return dict(absorption_status="evaluated",sweep_status="insufficient",candidates=[dict(kind="sell_absorption")])
 class Refill:
-    def report(self):return dict(status="insufficient",candidates=[])
+    def report(self,**kwargs):return dict(status="insufficient",candidates=[])
 
 class ShadowTests(unittest.TestCase):
     def setUp(self):

@@ -118,15 +118,15 @@ class LiveMarket:
                     if event.get('e')=='depthUpdate':
                         if loaded:
                             if self.book.apply(event):
-                                self.refill.observe(self.book)
+                                self.refill.observe(self.book,now=received_mono/1e9)
                                 if self.shadow is not None:self.shadow.depth(received_mono,self.book)
                         else:
                             buffer.append(event)
                             if len(buffer)>2000:raise ResyncRequired('bootstrap buffer overflow')
                     elif event.get('e')=='aggTrade':
                         try:
-                            if self.flow.apply(event):
-                                self.micro.record(event);self.refill.trade(event)
+                            if self.flow.apply(event,now=received_wall/1000):
+                                self.micro.record(event,received_mono=received_mono/1e9);self.refill.trade(event,now=received_mono/1e9)
                                 if self.shadow is not None:self.shadow.trade(received_mono,received_wall,self.micro,self.refill)
                         except FlowGap:
                             self.micro.reset('trade_gap');self.refill.reset()

@@ -15,7 +15,7 @@ class MicroTape:
         with self.lock:
             self.rows.clear();self.status=status;self.last_received=None;self.first_ms=None
 
-    def record(self,event):
+    def record(self,event,received_mono=None):
         # Called only after sequence validation by TradeFlow.
         t=round(event["T"]);price=float(event["p"]);qty=float(event["q"]);quote=price*qty
         if not all(math.isfinite(x) and x>0 for x in (price,qty,quote)):
@@ -23,12 +23,13 @@ class MicroTape:
         with self.lock:
             if self.first_ms is None:self.first_ms=t
             self.rows.append((t,price,qty,quote,"sell" if event["m"] else "buy"))
-            self.last_received=self.mono();self.status="observed"
+            self.last_received=self.mono() if received_mono is None else received_mono;self.status="observed"
 
-    def patterns(self):
-        now=round(self.wall()*1000)
+    def patterns(self,now_ms=None,received_mono=None):
+        now=round(self.wall()*1000) if now_ms is None else now_ms
+        mono=self.mono() if received_mono is None else received_mono
         with self.lock:
-            age=(self.mono()-self.last_received)*1000 if self.last_received is not None else None
+            age=(mono-self.last_received)*1000 if self.last_received is not None else None
             rows=[]
             if self.status=='observed' and age is not None and 0<=age<=2000:
                 cutoff=now//1000*1000-20000

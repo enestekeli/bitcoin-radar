@@ -23,9 +23,9 @@ class RefillTracker:
     def _level(price,qty):
         return dict(price=price,qty=qty,pending=Decimal(0),pending_at=None,drop=None,cycles=deque())
 
-    def observe(self,book):
+    def observe(self,book,now=None):
         """Call only after an accepted, non-bootstrap depth update."""
-        now=self.clock()
+        now=self.clock() if now is None else now
         with self.lock:
             if not book.synchronized or not book.bids or not book.asks:
                 self._clear();return
@@ -62,9 +62,9 @@ class RefillTracker:
                         s["pending"]=Decimal(0);s["pending_at"]=None
                 while s["cycles"] and now-s["cycles"][0][0]>10:s["cycles"].popleft()
 
-    def trade(self,event):
+    def trade(self,event,now=None):
         """Call only for sequence-accepted trades; matching is local arrival order."""
-        now=self.clock();side="bid" if event["m"] else "ask"
+        now=self.clock() if now is None else now;side="bid" if event["m"] else "ask"
         price=Decimal(event["p"]);qty=Decimal(event["q"])
         with self.lock:
             if self.last_depth is None or not 0<=now-self.last_depth<=1:
@@ -76,8 +76,8 @@ class RefillTracker:
                 s["pending_at"]=now;s["pending"]=Decimal(0)
             s["pending"]+=qty
 
-    def report(self):
-        now=self.clock()
+    def report(self,now=None):
+        now=self.clock() if now is None else now
         result=dict(version=VERSION,status="insufficient",candidates=[],scope=SCOPE)
         with self.lock:
             if (self.started is None or now-self.started<10 or self.last_depth is None
