@@ -26,11 +26,16 @@ def checksum(raw,name):
     if len(line)!=2 or line[1].lstrip('*')!=name or not re.fullmatch(r'[a-fA-F0-9]{64}',line[0]):raise ValueError('invalid checksum')
     return line[0].lower()
 def digest(raw):return hashlib.sha256(raw).hexdigest()
-def parse_month(raw,month,allow_missing=False):
+def checked_symbol(symbol):
+    if not isinstance(symbol,str) or not re.fullmatch(r'[A-Z0-9]{2,16}USDT',symbol):raise ValueError('invalid archive symbol')
+    return symbol
+
+def parse_month(raw,month,allow_missing=False,symbol='BTCUSDT'):
+    checked_symbol(symbol)
     step=3600000;start=ms(month);end=ms(next_month(month))
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names=z.infolist()
-        if len(names)!=1 or names[0].filename!='BTCUSDT-1h-'+month.strftime('%Y-%m')+'.csv' or names[0].file_size>2_000_000:raise ValueError('unexpected archive member')
+        if len(names)!=1 or names[0].filename!=symbol+'-1h-'+month.strftime('%Y-%m')+'.csv' or names[0].file_size>2_000_000:raise ValueError('unexpected archive member')
         with z.open(names[0]) as f:source=list(csv.reader(io.TextIOWrapper(f,encoding='utf-8-sig')))
     if source and source[0][0].lower() in ('open_time','open time','opentime'):source.pop(0)
     if not allow_missing and len(source)!=(end-start)//step:raise ValueError(f'{month}: monthly coverage mismatch {len(source)} vs {(end-start)//step}')
@@ -53,13 +58,14 @@ def parse_month(raw,month,allow_missing=False):
         r['source_end']=e
         if r['t']==OUTAGE_PARTIAL and r['end']-e>60000:r['disrupted']=True
     return rows
-def recover_missing(rows,month,get):
+def recover_missing(rows,month,get,symbol='BTCUSDT'):
+    checked_symbol(symbol)
     step=3600000;start=ms(month);end=ms(next_month(month));indexed={r['t']:r for r in rows}
     missing=sorted(set(range(start,end,step))-indexed.keys())
     if len(missing)>8:raise ValueError(f'{month}: too many missing hourly candles ({len(missing)})')
     recovered=[];outages=[]
     for t in missing:
-        url='https://data-api.binance.vision/api/v3/klines?'+urlencode(dict(symbol='BTCUSDT',interval='1h',startTime=t,endTime=t+step-1,limit=1))
+        url='https://data-api.binance.vision/api/v3/klines?'+urlencode(dict(symbol=symbol,interval='1h',startTime=t,endTime=t+step-1,limit=1))
         try:
             raw=get(url,32768);items=json.loads(raw)
             if t==OUTAGE_MISSING and items==[]:
@@ -73,20 +79,22 @@ def recover_missing(rows,month,get):
     # Leave missing hours absent. No fabricated prices, volumes or fills.
     return [indexed[t] for t in sorted(indexed)],recovered,outages
 
-def fetch_month(month,root,get=read):
-    name='BTCUSDT-1h-'+month.strftime('%Y-%m')+'.zip';root=Path(root);root.mkdir(parents=True,exist_ok=True)
+def fetch_month(month,root,get=read,symbol='BTCUSDT'):
+    checked_symbol(symbol)
+    base=BASE if symbol=='BTCUSDT' else 'https://data.binance.vision/data/spot/monthly/klines/'+symbol+'/1h/'
+    name=symbol+'-1h-'+month.strftime('%Y-%m')+'.zip';root=Path(root);root.mkdir(parents=True,exist_ok=True)
     p=root/name;side=root/(name+'.CHECKSUM')
     if p.exists() and side.exists():
         raw=p.read_bytes();expected=checksum(side.read_bytes(),name)
         if digest(raw)!=expected:raise ValueError('cached archive checksum mismatch: '+name)
     else:
-        c=get(BASE+name+'.CHECKSUM',4096);expected=checksum(c,name);raw=get(BASE+name,2_000_000)
+        c=get(base+name+'.CHECKSUM',4096);expected=checksum(c,name);raw=get(base+name,2_000_000)
         if digest(raw)!=expected:raise ValueError('download checksum mismatch: '+name)
         # Validate before publication; a crash may leave only one file, which is fetched again.
-        parse_month(raw,month,allow_missing=True)
+        parse_month(raw,month,allow_missing=True,symbol=symbol)
         for dest,payload in ((p,raw),(side,c)):
             tmp=dest.with_suffix(dest.suffix+'.tmp');tmp.write_bytes(payload);tmp.replace(dest)
-    rows=parse_month(raw,month,allow_missing=True);rows,recovered,outages=recover_missing(rows,month,get);early=[r['end']-r['source_end'] for r in rows]
+    rows=parse_month(raw,month,allow_missing=True,symbol=symbol);rows,recovered,outages=recover_missing(rows,month,get,symbol=symbol);early=[r['end']-r['source_end'] for r in rows]
     return rows,dict(month=month.isoformat(),file=name,sha256=expected,early_close_count=sum(x>0 for x in early),max_early_ms=max(early,default=0),rest_recovered=recovered,outages=outages)
 def aggregate_4h(rows):
     from collections import defaultdict
