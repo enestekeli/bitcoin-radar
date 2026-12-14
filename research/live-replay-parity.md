@@ -1,0 +1,3 @@
+# Live/replay lifecycle parity
+
+Use common session_begin/session_end/book_gap/trade_gap reset reasons in live research and offline replay; connection status transitions no longer create extra research resets. Snapshot bridge/overflow resets align. Actual LiveMarket.run/session with deterministic fake transport writes an ArchiveRecorder capture, then independently replayed to compare groups and sample counts; tests include book gap. Reset quality counters at process shutdown vs archive end may differ, not compared. No signal/threshold changes. This is a synthetic test, not parity on real recorded sessions; clock quantization, archive failure, rotation and runtime sampling still need real evidence.

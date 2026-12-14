@@ -28,9 +28,12 @@ class LiveMarket:
         self.stop_event.set()
         if self.thread:self.thread.join(timeout=15)
 
-    def invalidate(self,status,error=None):
-        self.micro.reset(status); self.refill.reset()
-        if self.shadow is not None:self.shadow.reset(status)
+    def reset_research(self,reason):
+        self.micro.reset(reason);self.refill.reset()
+        if self.shadow is not None:self.shadow.reset(reason)
+
+    def invalidate(self,status,error=None,reset_research=True):
+        if reset_research:self.reset_research(status)
         log_event('spot_stream',status,error)
         with self.lock:
             self.status=status; self.error=error
@@ -89,10 +92,10 @@ class LiveMarket:
             self.archive_error=type(e).__name__
 
     def session(self,connect):
-        self.book.reset(); self.flow.reset(); self.walls.reset(); self.invalidate('connecting')
+        self.book.reset(); self.flow.reset(); self.walls.reset(); self.invalidate('connecting',reset_research=False)
         ws=connect(URL,timeout=5)
         try:
-            self.invalidate('warming_up')
+            self.invalidate('warming_up',reset_research=False)
             with ThreadPoolExecutor(max_workers=1) as ex:
                 future=ex.submit(self.snapshot); buffer=[]; loaded=False
                 started=time.monotonic(); last_publish=0; previous_wall=None
@@ -101,8 +104,11 @@ class LiveMarket:
                     if not loaded and future.done():
                         snapshot=future.result()
                         self.archive_event('snapshot',snapshot)
-                        self.book.load_snapshot(snapshot)
-                        for e in buffer:self.book.apply(e)
+                        try:
+                            self.book.load_snapshot(snapshot)
+                            for e in buffer:self.book.apply(e)
+                        except ResyncRequired:
+                            self.reset_research('book_gap');raise
                         loaded=True; buffer.clear()
                     if not loaded and time.monotonic()-started>15:raise ResyncRequired('snapshot timeout')
                     raw=ws.recv()
@@ -112,25 +118,27 @@ class LiveMarket:
                     if self.archive is not None and event.get('e') in ('depthUpdate','aggTrade'):
                         self.archive_event('event',event,received_wall,received_mono)
                     if previous_wall is not None and received_wall<previous_wall:
-                        self.micro.reset('wall_backstep');self.refill.reset()
-                        if self.shadow is not None:self.shadow.reset('wall_backstep')
+                        self.reset_research('wall_backstep')
                     previous_wall=received_wall
                     if event.get('e')=='depthUpdate':
                         if loaded:
-                            if self.book.apply(event):
+                            try:accepted=self.book.apply(event)
+                            except ResyncRequired:
+                                self.reset_research('book_gap');raise
+                            if accepted:
                                 self.refill.observe(self.book,now=received_mono/1e9)
                                 if self.shadow is not None:self.shadow.depth(received_mono,self.book)
                         else:
                             buffer.append(event)
-                            if len(buffer)>2000:raise ResyncRequired('bootstrap buffer overflow')
+                            if len(buffer)>2000:
+                                self.reset_research('book_gap');raise ResyncRequired('bootstrap buffer overflow')
                     elif event.get('e')=='aggTrade':
                         try:
                             if self.flow.apply(event,now=received_wall/1000):
                                 self.micro.record(event,received_mono=received_mono/1e9);self.refill.trade(event,now=received_mono/1e9)
                                 if self.shadow is not None:self.shadow.trade(received_mono,received_wall,self.micro,self.refill)
                         except FlowGap:
-                            self.micro.reset('trade_gap');self.refill.reset()
-                            if self.shadow is not None:self.shadow.reset('trade_gap')
+                            self.reset_research('trade_gap')
                     now=time.monotonic()
                     if now-last_publish>=.5:
                         self.publish(); last_publish=now
@@ -149,13 +157,16 @@ class LiveMarket:
         while not self.stop_event.is_set():
             start=time.monotonic()
             self.archive_event('session_begin',{})
+            self.reset_research('session_begin')
             reason='normal_stop'
             try:self.session(connect)
             except Exception as e:
-                reason=type(e).__name__;self.invalidate('reconnecting',reason)
-            finally:self.archive_event('session_end',{'reason':reason})
+                reason=type(e).__name__;self.invalidate('reconnecting',reason,reset_research=False)
+            finally:
+                self.archive_event('session_end',{'reason':reason})
+                self.reset_research('session_end')
             if self.stop_event.is_set():break
             if time.monotonic()-start>60:delay=1
             if self.stop_event.wait(delay):break
             delay=min(30,delay*2)
-        self.invalidate('stopped')
+        self.invalidate('stopped',reset_research=False)

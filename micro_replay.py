@@ -36,6 +36,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 if maker is not None and not bootstrap:maker.depth(previous_ns,previous_wall,book)
         except ResyncRequired:
             book_failed=True;counts["book_gaps"]+=1;last_mid=None
+            if tape:tape.reset('book_gap')
             if refill:refill.reset()
             if study is not None:study.reset('book_gap')
             reset_maker('book_gap')
@@ -90,6 +91,10 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                     for e in pending:apply_depth(e,bootstrap=True)
                 except ResyncRequired:
                     book_failed=True;counts["book_gaps"]+=1
+                    if tape:tape.reset("book_gap")
+                    if refill:refill.reset()
+                    if study is not None:study.reset("book_gap")
+                    reset_maker("book_gap")
                 pending=[]
             elif payload.get("e")=="depthUpdate":
                 if loaded:apply_depth(payload)
@@ -97,6 +102,10 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                     pending.append(payload)
                     if len(pending)>2000:
                         book_failed=True;pending=[];counts["book_gaps"]+=1
+                        if tape:tape.reset("book_gap")
+                        if refill:refill.reset()
+                        if study is not None:study.reset("book_gap")
+                        reset_maker("book_gap")
             elif payload.get("e")=="aggTrade":
                 try:
                     if flow.apply(payload,now=wall_ms/1000):
