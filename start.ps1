@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [switch]$MicroShadow, [switch]$MicroStress, [int]$MicroEvents=100000, [int]$MicroRate=2000, [int]$SoakMinutes=0, [switch]$SoakMarket)
+param([switch]$Diagnostics, [switch]$ReplayStress, [switch]$ResearchStress, [switch]$ResearchReview, [switch]$ResearchObserve, [switch]$RecordMicro, [switch]$MicroShadow, [switch]$MicroStress, [int]$MicroEvents=100000, [int]$MicroRate=2000, [int]$SoakMinutes=0, [switch]$SoakMarket, [switch]$ResearchSoak)
 $ErrorActionPreference = 'Stop'
 if ($MicroShadow -and (-not $ResearchObserve -or -not $RecordMicro)) { throw '-MicroShadow requires -ResearchObserve -RecordMicro.' }
 if ($RecordMicro -and -not $ResearchObserve) { throw '-RecordMicro requires -ResearchObserve.' }
@@ -10,6 +10,10 @@ if ($Diagnostics) { & $Python diagnostics.py }
 elseif ($ReplayStress) { & $Python -m scripts.replay_stress --events 60000 }
 elseif ($MicroStress) { & $Python -m scripts.micro_stress --events $MicroEvents --rate $MicroRate }
 elseif ($ResearchStress) { & $Python -m scripts.prospective_stress }
+elseif ($ResearchSoak) {
+    $Minutes = if ($SoakMinutes -gt 0) { $SoakMinutes } else { 1440 }
+    & $Python -m scripts.research_soak --minutes $Minutes
+}
 elseif ($ResearchReview) { & $Python prospective_review.py opportunities.sqlite3 }
 elseif ($ResearchObserve) {
     $Previous = $env:BITCOIN_RADAR_RESEARCH_SHADOW
