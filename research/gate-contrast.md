@@ -1,0 +1,3 @@
+# T6 gate comparisons
+
+Read-only analysis of unchanged V2 records; no retrospective recoding, policy or protocol mutation. Compare market-pass vs each first-block reason in the same UTC day, selected frame, strategy, recorded analysis version and exact limits. Mature missing results count toward coverage; require 20 matched days, 30 resolved per arm and 90% resolution in both arms before reporting equal-weight matched-day mean midpoint forward price difference. No pooling across intervals or versions, no causal claims, no PnL, no statistical significance or promotion. Unversioned/stale observations excluded; account gates still not evaluated. Gate reasons are first-block categories, not isolated interventions. Real prospective observations required.

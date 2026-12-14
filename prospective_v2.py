@@ -7,6 +7,7 @@ from prospective_review import epoch_ms
 from auto_paper import fresh_analysis,fresh_frame,market_entry_gate,quote_entry_gate
 from paper_limits import Limits
 from system_log import event as log_event
+from gate_contrast import compare as gate_compare
 
 ROOT=Path(__file__).resolve().parent
 ALLOWED=("1m","3m","5m","15m","30m","1h")
@@ -162,6 +163,8 @@ def review(path,now_ms=None):
             g["mean_forward_pct"]=total/n if n else None
             g["positive_fraction"]=positive_count/n if n else None
             g["resolution_fraction"]=n/g["mature"] if g["mature"] else None
+        contrasts=gate_compare(db.execute("""SELECT interval,observed,due,payload,outcome_pct,resolved_ms FROM v2_decisions
+            WHERE candidate=1 AND observed>=? AND observed<? AND observed<=? AND due<?""",(START,END,now,now)),now)
         poll=db.execute("SELECT COALESCE(SUM(attempts),0),COALESCE(SUM(valid),0),COUNT(*) FROM v2_polls WHERE hour<=?",(now//3600000*3600000,)).fetchone()
     c=sum(x["candidates"] for x in by);m=sum(x["mature"] for x in by);r=sum(x["resolved"] for x in by)
     fraction=r/m if m else None
@@ -169,6 +172,6 @@ def review(path,now_ms=None):
     result.update(status=status,selected_candles=sum(x["selected"] for x in by),unique_candidates=c,mature=m,resolved=r,pending=c-m,
         resolution_fraction=fraction,no_reference=sum(x["no_reference"] for x in by),by_interval=by,
         decisions=[dict(reason=k,count=v) for k,v in sorted(decisions.items())],
-        gate_cohorts=[cohorts[k] for k in sorted(cohorts)],
+        gate_cohorts=[cohorts[k] for k in sorted(cohorts)],gate_contrasts=contrasts,
         coverage=dict(polls=poll[0],valid_polls=poll[1],observed_hours=poll[2]))
     return result
