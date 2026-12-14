@@ -9,7 +9,7 @@ from micro_refill import RefillTracker
 from collections import Counter
 from micro_archive import FORMATS,KINDS,MAX_PAYLOAD,decode_payload
 
-def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patterns=False,study=None):
+def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patterns=False,study=None,maker=None):
     if not math.isfinite(speed) or speed<0:raise ValueError("speed must be finite and nonnegative")
     path=Path(path).resolve(strict=True)
     wall=[0.];mono=[0.]
@@ -22,6 +22,8 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
     counts=dict(records=0,sessions=0,ended_sessions=0,snapshots=0,depth_updates=0,
                 accepted_trades=0,trade_gaps=0,book_gaps=0)
     previous_ns=None;first_ns=None;previous_wall=None;first_wall=None;last_wall=None;wall_backsteps=0;arrival_gaps=0;largest_gap=0;started=clock();last_mid=None
+    def reset_maker(reason):
+        if maker is not None:maker.reset(reason)
     def apply_depth(e,bootstrap=False):
         nonlocal book_failed,last_mid
         if book_failed:return
@@ -30,17 +32,19 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 counts["depth_updates"]+=1
                 last_mid=float((book.best_bid+book.best_ask)/2)
                 if refill and not bootstrap:refill.observe(book,now=mono[0])
-                if study is not None and not bootstrap:study.depth(round(mono[0]*1e9),book)
+                if study is not None and not bootstrap:study.depth(previous_ns,book)
+                if maker is not None and not bootstrap:maker.depth(previous_ns,previous_wall,book)
         except ResyncRequired:
             book_failed=True;counts["book_gaps"]+=1;last_mid=None
             if refill:refill.reset()
             if study is not None:study.reset('book_gap')
+            reset_maker('book_gap')
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
         meta=dict(db.execute("SELECT key,value FROM meta"))
         if meta.get("format") not in FORMATS or meta.get("state") not in ("recording","closed","failed"):
             raise ValueError("unsupported archive")
-        if study is not None and meta["state"]!="closed":raise ValueError("study requires closed capture")
+        if (study is not None or maker is not None) and meta["state"]!="closed":raise ValueError("study requires closed capture")
         for seq,wall_ms,ns,kind,raw in db.execute("SELECT seq,wall_ms,mono_ns,kind,payload FROM events ORDER BY seq"):
             if seq!=counts["records"]+1 or kind not in KINDS or len(raw)>MAX_PAYLOAD or (previous_ns is not None and ns<previous_ns):
                 raise ValueError("invalid archive sequence")
@@ -60,6 +64,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 if tape:tape.reset("wall_backstep");last_sample=None
                 if refill:refill.reset()
                 if study is not None:study.reset("wall_backstep")
+                reset_maker("wall_backstep")
             if kind=="session_begin":
                 if in_session:raise ValueError("nested session")
                 in_session=True;loaded=False;book_failed=False;pending=[]
@@ -67,6 +72,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 if tape:tape.reset("session_begin");last_sample=None
                 if refill:refill.reset()
                 if study is not None:study.reset("session_begin")
+                reset_maker("session_begin")
             elif not in_session:
                 raise ValueError("event outside session")
             elif kind=="session_end":
@@ -75,6 +81,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 if tape:tape.reset("session_end")
                 if refill:refill.reset()
                 if study is not None:study.reset("session_end")
+                reset_maker("session_end")
             elif kind=="snapshot":
                 if loaded:raise ValueError("duplicate snapshot")
                 loaded=True;counts["snapshots"]+=1
@@ -94,6 +101,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                 try:
                     if flow.apply(payload,now=wall_ms/1000):
                         counts["accepted_trades"]+=1
+                        if maker is not None:maker.trade(ns,wall_ms,payload)
                         if tape:
                             tape.record(payload,received_mono=ns/1e9);refill.trade(payload,now=ns/1e9)
                             second=wall_ms//1000
@@ -112,6 +120,7 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
                     if tape:tape.reset("trade_gap");last_sample=None
                     if refill:refill.reset()
                     if study is not None:study.reset("trade_gap")
+                    reset_maker("trade_gap")
             else:raise ValueError("unknown event")
             if on_event:on_event(dict(seq=seq,wall_ms=wall_ms,elapsed_ms=(ns-first_ns)/1e6,kind=kind,
                                       mid=last_mid,book_synchronized=book.synchronized and not book_failed,
@@ -129,6 +138,10 @@ def replay(path,speed=0,on_event=None,sleep=time.sleep,clock=time.monotonic,patt
         if wall_backsteps:raise ValueError("study requires nondecreasing wall clock")
         study.reset("archive_end")
         result["study"]=study.report()
+    if maker is not None:
+        if not result["clean_end"]:raise ValueError("maker requires complete session boundaries")
+        if wall_backsteps:raise ValueError("maker requires nondecreasing wall clock")
+        maker.reset("archive_end");result["maker"]=maker.report()
     return result
 
 def main():
