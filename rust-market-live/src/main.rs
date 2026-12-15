@@ -95,6 +95,19 @@ fn rows(v: &[[String; 2]]) -> Vec<(&str, &str)> {
     v.iter().map(|r| (r[0].as_str(), r[1].as_str())).collect()
 }
 
+// Same acquire/release semantics as fetch_update, without its deprecated alias.
+// A concurrent consumer may release bytes between load and CAS.
+fn reserve_bytes(counter:&AtomicUsize,amount:usize,limit:usize)->Option<usize>{
+    let mut previous=counter.load(Ordering::Acquire);
+    loop{
+        let next=previous.checked_add(amount).filter(|&v|v<=limit)?;
+        match counter.compare_exchange_weak(previous,next,Ordering::AcqRel,Ordering::Acquire){
+            Ok(_)=>return Some(previous),
+            Err(actual)=>previous=actual,
+        }
+    }
+}
+
 struct Queued { line:String, enqueued:Instant, receipt_ns:u64 }
 struct Archive {
     tx: mpsc::SyncSender<Queued>,
@@ -174,9 +187,8 @@ impl Archive {
         // Escaping can expand the original payload. Cap serialized records too.
         if line.len() > 8 * 1024 * 1024 { return Err("archive record too large".into()); }
         let len = line.len();
-        let previous=self.queued_bytes.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|
-            n.checked_add(len).filter(|&x| x <= QUEUE_BYTES))
-            .map_err(|_| "archive queue byte limit reached")?;
+        let previous=reserve_bytes(&self.queued_bytes,len,QUEUE_BYTES)
+            .ok_or("archive queue byte limit reached")?;
         self.telemetry.peak_bytes.fetch_max((previous+len) as u64,Ordering::Relaxed);
         if self.tx.try_send(Queued{line,enqueued:Instant::now(),receipt_ns:mono}).is_err() {
             self.queued_bytes.fetch_sub(len,Ordering::AcqRel);
@@ -536,6 +548,32 @@ mod tests {
         assert_eq!((counts.old,counts.depth),(1,1));
         assert!(apply_depth(&mut book,event(13,13),3,&mut counts).is_err());
         assert!(book.book().last_id().is_none());
+    }
+    #[test]
+    fn byte_reservation_is_bounded_and_overflow_safe(){
+        let n=AtomicUsize::new(7);
+        assert_eq!(reserve_bytes(&n,3,10),Some(7));
+        assert_eq!(reserve_bytes(&n,1,10),None);
+        assert_eq!(n.load(Ordering::Acquire),10);
+        n.store(usize::MAX,Ordering::Release);
+        assert_eq!(reserve_bytes(&n,1,usize::MAX),None);
+        assert_eq!(n.load(Ordering::Acquire),usize::MAX);
+    }
+    #[test]
+    fn concurrent_reservations_do_not_overcommit(){
+        let n=AtomicUsize::new(0);
+        let accepted=AtomicUsize::new(0);
+        std::thread::scope(|scope|{
+            for _ in 0..8{
+                scope.spawn(||{
+                    for _ in 0..100{
+                        if reserve_bytes(&n,1,123).is_some(){accepted.fetch_add(1,Ordering::Relaxed);}
+                    }
+                });
+            }
+        });
+        assert_eq!(n.load(Ordering::Acquire),123);
+        assert_eq!(accepted.load(Ordering::Relaxed),123);
     }
     #[test]
     fn archive_byte_budget_rejection_does_not_advance_sequence() {

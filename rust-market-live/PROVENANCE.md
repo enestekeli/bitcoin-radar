@@ -27,8 +27,9 @@ This is integrity and reproducibility metadata, not cryptographic
 authentication or independent verification of normalized field values.
 A source/lock fingerprint is not a Git commit or binary fingerprint;
 compiler/toolchain/target and other dependencies can still matter.
-Cargo.lock is generated today, not yet committed; record it for
-reproduction. Source line endings can change build fingerprints.
+Cargo.lock is now committed and live CI uses Rust 1.100.1 with --locked.
+Source/manifest/lock LF checkout policy reduces platform-only fingerprint
+changes; the fingerprint still does not attest to the whole toolchain.
 
 Enrichment changes payload bytes, so its terminal moves the parent
 normalization provenance to parent_normalization_provenance instead

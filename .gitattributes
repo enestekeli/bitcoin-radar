@@ -1,0 +1,7 @@
+# Preserve source/lock byte identity across Windows and Linux checkouts.
+rust-market-live/Cargo.lock text eol=lf
+rust-market-live/Cargo.toml text eol=lf
+rust-market-live/src/** text eol=lf
+rust-market-core/Cargo.lock text eol=lf
+rust-market-core/Cargo.toml text eol=lf
+rust-market-core/src/** text eol=lf

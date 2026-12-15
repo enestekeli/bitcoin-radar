@@ -44,7 +44,7 @@ impl Sink{
         let s=&self.stats;s.offered.fetch_add(1,Ordering::Relaxed);
         if s.disabled.load(Ordering::Acquire){s.skipped.fetch_add(1,Ordering::Relaxed);return;}
         let n=line.len();
-        if let Ok(prev)=s.pending.fetch_update(Ordering::AcqRel,Ordering::Acquire,|p|p.checked_add(n).filter(|&v|v<=QUEUE_BYTES)){
+        if let Some(prev)=super::reserve_bytes(&s.pending,n,QUEUE_BYTES){
             s.peak.fetch_max(prev+n,Ordering::Relaxed);
             if self.tx.try_send(Item{line,offered:Instant::now()}).is_ok(){
                 s.queued.fetch_add(1,Ordering::Release);return;
