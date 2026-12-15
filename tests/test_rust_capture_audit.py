@@ -197,6 +197,21 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_hyperliquid_context_and_collateral_identity(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="hyperliquid",market="usdc_collateral_perpetual",symbol="BTC",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"channel":"l2Book","data":{"coin":"BTC","time":1000,"levels":[[],[]]}})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"channel":"activeAssetCtx","data":{"coin":"BTC","ctx":{"markPx":"100","oraclePx":"99","funding":"-0.00001","openInterest":"123"}}})
+        rows[4]["raw"]=json.dumps({"channel":"trades","data":[{"coin":"BTC","time":1000,"tid":1}]})
+        rows[-1]["raw"]=json.dumps(dict(depth=1,trade=1,old=0,sessions=1,interruptions=0,mark=1,liquidation=0,oi=1,oi_errors=0,funding=1,index=1))
+        report=self.run_audit(rows)
+        self.assertTrue(report["accepted_market_present"])
+        self.assertEqual(report["record_counts"]["raw_oi"],1)
+        rows[0]["raw"]=rows[0]["raw"].replace("usdc_collateral_perpetual","usdt_perpetual")
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()

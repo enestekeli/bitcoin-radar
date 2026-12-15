@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("bybit", "usdt_perpetual", "BTCUSDT"), ("okx", "usdt_perpetual", "BTC-USDT-SWAP"), ("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("hyperliquid", "usdc_collateral_perpetual", "BTC"), ("bybit", "usdt_perpetual", "BTCUSDT"), ("okx", "usdt_perpetual", "BTC-USDT-SWAP"), ("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -122,6 +122,23 @@ def audit(path):
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["venue"] == "hyperliquid":
+                        channel, data = payload.get("channel"), payload.get("data")
+                        if channel in ("subscriptionResponse", "pong"):
+                            counts["raw_control"] += 1
+                        elif channel == "l2Book":
+                            require(type(data) is dict and data.get("coin") == "BTC" and integer(data.get("time")) and type(data.get("levels")) is list, "invalid HL book")
+                            counts["raw_depth"] += 1
+                        elif channel == "trades":
+                            require(type(data) is list and bool(data) and all(type(t) is dict and t.get("coin") == "BTC" and integer(t.get("time")) and integer(t.get("tid")) for t in data), "invalid HL trade batch")
+                            counts["raw_trade"] += 1
+                        elif channel == "activeAssetCtx":
+                            require(type(data) is dict and data.get("coin") == "BTC" and type(data.get("ctx")) is dict, "invalid HL context")
+                            require(all(type(data["ctx"].get(k)) is str for k in ("markPx","oraclePx","funding","openInterest")), "missing HL context fields")
+                            for k in ("raw_mark","raw_index","raw_funding","raw_oi"):
+                                counts[k] += 1
+                        else:
+                            raise AuditError("unknown HL channel")
                     elif meta["market"] == "usdt_perpetual" and meta["venue"] == "okx":
                         arg = payload.get("arg")
                         require(type(arg) is dict, "missing OKX swap arg")
@@ -247,11 +264,11 @@ def audit(path):
                 require(not active and sid == 0, "run ended with active session")
                 summary = parse(raw)
                 expected = {"depth", "trade", "old", "sessions", "interruptions"}
-                if meta["market"] == "usdt_perpetual":
+                if meta["market"] != "spot":
                     expected |= {"mark", "liquidation"}
                     if type(summary) is dict and ("oi" in summary or "oi_errors" in summary):
                         expected |= {"oi", "oi_errors"}
-                    if meta["venue"] in ("okx", "bybit"):
+                    if meta["venue"] in ("okx", "bybit", "hyperliquid"):
                         expected |= {"oi", "oi_errors", "funding", "index"}
                 require(type(summary) is dict and set(summary) == expected
                         and all(integer(x) for x in summary.values()), "invalid summary")
@@ -260,12 +277,12 @@ def audit(path):
                 require(summary["depth"] <= counts["raw_depth"] and summary["trade"] <= counts["raw_trade"]
                         and summary["depth"] + summary["trade"] + summary["old"] <= counts["raw_depth"] + counts["raw_trade"],
                         "accepted counters exceed archived input")
-                if meta["market"] == "usdt_perpetual":
+                if meta["market"] != "spot":
                     require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] , "futures counters exceed archived input")
-                    if meta["venue"] in ("okx", "bybit"):
+                    if meta["venue"] in ("okx", "bybit", "hyperliquid"):
                         require(summary["funding"] <= counts["raw_funding"] and summary["index"] <= counts["raw_index"], "perpetual funding/index summary mismatch")
-                    if meta["venue"] == "okx":
-                        require(summary["liquidation"] == 0, "OKX swap liquidation unsupported")
+                    if meta["venue"] in ("okx", "hyperliquid"):
+                        require(summary["liquidation"] == 0, "liquidation unsupported")
                     if "oi" in summary:
                         require(summary["oi"] <= counts["raw_oi"] and summary["oi_errors"] == counts["oi_error"], "OI summary mismatch")
                     else:
@@ -277,7 +294,7 @@ def audit(path):
     return {"sha256": sha.hexdigest(), "bytes": total_bytes, "records": seq,
             "format": 2, "metadata": meta, "record_counts": dict(counts), "collector_summary": final,
             "wall_clock_backsteps": wall_backsteps, "observed_seconds": (last_mono-start_mono)/1e9,
-            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 and ("oi" not in final or final["depth"] > 0) if meta["market"] == "usdt_perpetual" else final["depth"] > 0) and final["trade"] > 0,
+            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 and ("oi" not in final or final["depth"] > 0) if meta["market"] != "spot" else final["depth"] > 0) and final["trade"] > 0,
             "scope": "structural audit only; no independent accepted-event replay, exchange completeness or latency proof"}
 
 
