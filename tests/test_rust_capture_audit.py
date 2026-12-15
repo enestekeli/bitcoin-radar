@@ -89,6 +89,18 @@ class RustCaptureAuditTests(unittest.TestCase):
         self.assertEqual(r["record_counts"]["raw_trade"],1)
         self.assertTrue(r["accepted_market_present"])
 
+    def test_coinbase_anchor_not_counted_as_trade(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="coinbase",market="spot",symbol="BTC-USD",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"type":"ticker","product_id":"BTC-USD"})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"type":"last_match","product_id":"BTC-USD","trade_id":1})
+        rows[4]["raw"]=json.dumps({"type":"match","product_id":"BTC-USD","trade_id":2})
+        r=self.run_audit(rows)
+        self.assertEqual(r["record_counts"]["raw_control"],1)
+        self.assertEqual(r["record_counts"]["raw_trade"],1)
+        self.assertTrue(r["accepted_market_present"])
+
 
 if __name__ == "__main__":
     unittest.main()
