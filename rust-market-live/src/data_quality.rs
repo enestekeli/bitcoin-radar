@@ -108,17 +108,17 @@ impl DepthChain{
         "scope":"raw candidate order; spot pre-snapshot buffered deltas not replayed"})}
 }
 
-struct Quality{
+pub(super) struct Quality{
     streams:BTreeMap<String,Stream>,recent:Recent,depth:DepthChain,
     wall_backsteps:u64,wall_offset_jumps:u64,interruptions:u64,rejected:u64,source_errors:u64,
     crossed_or_locked:u64,quote_comparable:u64,quote_unassessable:u64,option_delayed:u64,
     previous_clock:Option<(u64,u64)>,raw_summary:Value,
 }
 impl Quality{
-    fn new()->Self{Self{streams:BTreeMap::new(),recent:Recent::new(ID_LIMIT),depth:DepthChain::default(),
+    pub(super) fn new()->Self{Self{streams:BTreeMap::new(),recent:Recent::new(ID_LIMIT),depth:DepthChain::default(),
         wall_backsteps:0,wall_offset_jumps:0,interruptions:0,rejected:0,source_errors:0,crossed_or_locked:0,
         quote_comparable:0,quote_unassessable:0,option_delayed:0,previous_clock:None,raw_summary:Value::Null}}
-    fn clock(&mut self,wall:u64,mono:u64){
+    pub(super) fn clock(&mut self,wall:u64,mono:u64){
         if let Some((w,m))=self.previous_clock{
             if wall<w{self.wall_backsteps+=1;}
             let offset_delta=(wall as i128-w as i128)-((mono-m) as i128/1_000_000);
@@ -131,7 +131,7 @@ impl Quality{
         if let Some((bid,ask))=pair{self.quote_comparable+=1;if bid>=ask{self.crossed_or_locked+=1;}}
         else{self.quote_unassessable+=1;}
     }
-    fn payload(&mut self,p:&Value,src:&Value,sid:u64,wall:u64,mono:u64)->Result<()>{
+    pub(super) fn payload(&mut self,p:&Value,src:&Value,sid:u64,wall:u64,mono:u64)->Result<()>{
         let k=text(p,"type")?;
         match k{
             "session_begin"=>{self.depth.reset();return Ok(());}
@@ -181,7 +181,7 @@ impl Quality{
         if k=="book_delta"&&src["venue"]=="binance"{self.depth.delta(p,src["market"]=="usdt_perpetual")?;}
         Ok(())
     }
-    fn report(&self,src:&Value,records:u64)->Value{
+    pub(super) fn report(&self,src:&Value,records:u64)->Value{
         let streams:BTreeMap<_,_>=self.streams.iter().map(|(k,v)|(k.clone(),v.report(threshold(k)))).collect();
         json!({"version":1,"source":src,"normalized_records":records,"streams":streams,
             "clock":{"wall_backsteps":self.wall_backsteps,"wall_vs_monotonic_jumps_over_100ms":self.wall_offset_jumps},

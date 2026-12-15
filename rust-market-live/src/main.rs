@@ -16,6 +16,7 @@ mod instrument_meta;
 mod fx;
 mod storage;
 mod telemetry;
+mod live_quality;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -98,7 +99,11 @@ struct Archive {
     queued_bytes: Arc<AtomicUsize>,
 }
 impl Archive {
+    #[cfg(test)]
     fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
+        Self::open_inner(path,None)
+    }
+    fn open_inner(path: &Path,quality:Option<live_quality::Sink>) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
         let file = OpenOptions::new().create_new(true).write(true).open(path)?;
         // Queue count and per-record size are bounded; never wait for disk.
         let (tx, rx) = mpsc::sync_channel::<Queued>(64);
@@ -128,6 +133,7 @@ impl Archive {
                             stats.written.store(records,Ordering::Release);
                             stats.written_bytes.store(written,Ordering::Release);
                             queued.fetch_sub(line.len(),Ordering::AcqRel);
+                            if let Some(sink)=&quality{sink.offer(line);}
                         }
                         Err(mpsc::RecvTimeoutError::Timeout)=>{}
                         Err(mpsc::RecvTimeoutError::Disconnected)=>break,
@@ -358,7 +364,7 @@ async fn main() -> Result<()> {
     if args.next().is_some() || !(1..=3600).contains(&seconds) {return Err("invalid duration/arguments".into());}
     let report = capture(Path::new(&path),seconds,venue,Instant::now()).await?;
     println!("{}",serde_json::to_string(&report)?);
-    if report["ok"].as_bool()!=Some(true) {return Err("insufficient accepted market events".into());}
+    if report["ok"].as_bool()!=Some(true) {return Err("capture or live quality incomplete; see report".into());}
     Ok(())
 }
 
@@ -369,7 +375,9 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     let market = if options { "btc_settled_options" } else if venue == "hyperliquid" { "usdc_collateral_perpetual" } else if futures { "usdt_perpetual" } else { "spot" };
     let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", "deribit-options" => "deribit", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
-    let (archive, writer) = Archive::open(path)?;
+    if path.exists(){return Err("raw archive already exists".into());}
+    let (quality_sink,quality_job,quality_stats)=live_quality::start(path)?;
+    let (archive, writer) = Archive::open_inner(path,Some(quality_sink))?;
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
     let mut last_session_error=None::<String>;
@@ -439,13 +447,20 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
         Ok(Err(e))=>Some(e.to_owned()),
         Err(e)=>Some(e.to_string()),
     };
+    let quality_report=match tokio::task::spawn_blocking(move || quality_job.join()).await{
+        Ok(Ok(v))=>v,
+        Ok(Err(_))=>quality_stats.failure("quality worker panicked"),
+        Err(_)=>quality_stats.failure("quality join failed"),
+    };
     let collector_error=result.as_ref().err().map(|e|e.to_string());
     let complete=result.is_ok()&&writer_error.is_none()&&stats.balanced()&&queued.load(Ordering::Acquire)==0;
     let samples=if options {counts.option_catalog>0&&counts.option_chain>0&&counts.option_rows>0}
         else{counts.depth>0&&counts.trade>0&&(!futures||counts.mark>0)};
-    let ok=complete&&samples;
+    let quality_ok=quality_report["ok"].as_bool()==Some(true);
+    let ok=complete&&samples&&quality_ok;
     Ok(json!({"mode":venue,"ok":ok,"bytes":stats.written_bytes.load(Ordering::Acquire),
         "archive_complete":complete,"accepted_samples_present":samples,
+        "live_quality_ok":quality_ok,"live_quality":quality_report,
         "collector_error":collector_error,"writer_error":writer_error,"last_session_error":last_session_error,
         "started_mono_ns":started_mono_ns,"finished_mono_ns":mono_ns(start),"summary":result.ok(),
         "telemetry":stats.report(queued.load(Ordering::Acquire)),

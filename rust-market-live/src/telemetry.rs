@@ -3,13 +3,13 @@ use serde_json::{json,Value};
 use std::{sync::atomic::{AtomicU64,Ordering},time::{Duration,Instant}};
 pub(super) struct Histogram{bins:[AtomicU64;64],max:AtomicU64}
 impl Histogram{
-    fn new()->Self{Self{bins:std::array::from_fn(|_|AtomicU64::new(0)),max:AtomicU64::new(0)}}
+    pub(super) fn new()->Self{Self{bins:std::array::from_fn(|_|AtomicU64::new(0)),max:AtomicU64::new(0)}}
     pub(super) fn add(&self,d:Duration){
         let n=d.as_nanos().min(u64::MAX as u128) as u64;
         let b=if n<=1{0}else{(64-(n-1).leading_zeros()).min(63) as usize};
         self.bins[b].fetch_add(1,Ordering::Relaxed);self.max.fetch_max(n,Ordering::Relaxed);
     }
-    fn report(&self)->Value{
+    pub(super) fn report(&self)->Value{
         let bins:Vec<_>=self.bins.iter().map(|n|n.load(Ordering::Relaxed)).collect();
         let n:u64=bins.iter().sum();
         let q=|p:u64|->Option<u64>{

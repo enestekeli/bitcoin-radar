@@ -56,15 +56,16 @@ pub(super) async fn run(dir:&Path,seconds:u64,selection:&str)->Result<()>{
     let results=collect(workers).await;
     let passed=results.iter().filter(|r|r["ok"].as_bool()==Some(true)).count();
     let requested=results.len();
-    let report=json!({"version":1,"requested_sources":requested,"sources_with_accepted_market_samples":passed,
-        "all_sources_present":passed==requested,"finished_mono_ns":mono_ns(start),"results":results,
+    let samples=results.iter().filter(|r|r["accepted_samples_present"].as_bool()==Some(true)).count();
+    let report=json!({"version":1,"requested_sources":requested,"sources_with_accepted_market_samples":samples,
+        "sources_with_complete_pipeline":passed,"all_sources_present":passed==requested,"finished_mono_ns":mono_ns(start),"results":results,
         "scope":"bounded capture only; not synchronized exchange clocks or complete data"});
     // Write a new temporary file then rename in the private newly created dir.
     let temp=dir.join("report.json.tmp");
     write_new(&temp,&report)?;
     fs::rename(&temp,dir.join("report.json"))?;
     println!("{}",serde_json::to_string_pretty(&report)?);
-    if passed!=requested{return Err("one or more sources failed; see report.json".into());}
+    if passed!=requested{return Err("one or more sources or live quality pipelines failed; see report.json".into());}
     Ok(())
 }
 
