@@ -1,3 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitcoin-radar-primitives"
+version = "0.1.0"
+description = "Read-only market data and deterministic research primitives"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+py-modules = ["data_cache", "orderbook", "tradeflow", "derivatives", "structure", "volume_profile", "flow_context", "engine", "micro_regime", "walls", "strategies", "market_risk", "trade_costs", "depth_execution", "paper_limits", "scenarios", "evaluation"]
+
+[tool.setuptools.packages.find]
+include = ["bitcoin_radar", "bitcoin_radar.*"]
+
 [tool.ruff]
 target-version = "py312"
 extend-exclude = [".venv", "rust-market-live/target", "rust-market-core/target", "diagnostics", "quant_data", "micro_data", "micro_shadow_data", "cross_section_data", "selector_data", "perp_research_data"]

@@ -33,3 +33,8 @@ perp_research_data/
 .mypy_cache/
 /diagnostics/
 /diagnostics-ci/
+
+# Python build artifacts
+/build/
+/dist/
+/*.egg-info/

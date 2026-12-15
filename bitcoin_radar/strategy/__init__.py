@@ -1,0 +1,1 @@
+"""Bitcoin Radar strategy layer."""

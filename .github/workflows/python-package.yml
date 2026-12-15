@@ -1,0 +1,68 @@
+name: Python package compatibility
+on:
+  push:
+    paths:
+      - 'bitcoin_radar/**'
+      - 'pyproject.toml'
+      - 'tests/test_package_architecture.py'
+      - 'scripts/package_wheel_smoke.py'
+      - '.github/workflows/python-package.yml'
+      - 'data_cache.py'
+      - 'orderbook.py'
+      - 'tradeflow.py'
+      - 'derivatives.py'
+      - 'structure.py'
+      - 'volume_profile.py'
+      - 'flow_context.py'
+      - 'engine.py'
+      - 'micro_regime.py'
+      - 'walls.py'
+      - 'strategies.py'
+      - 'market_risk.py'
+      - 'trade_costs.py'
+      - 'depth_execution.py'
+      - 'paper_limits.py'
+      - 'scenarios.py'
+      - 'evaluation.py'
+  pull_request:
+    paths:
+      - 'bitcoin_radar/**'
+      - 'pyproject.toml'
+      - 'tests/test_package_architecture.py'
+      - 'scripts/package_wheel_smoke.py'
+      - '.github/workflows/python-package.yml'
+      - 'data_cache.py'
+      - 'orderbook.py'
+      - 'tradeflow.py'
+      - 'derivatives.py'
+      - 'structure.py'
+      - 'volume_profile.py'
+      - 'flow_context.py'
+      - 'engine.py'
+      - 'micro_regime.py'
+      - 'walls.py'
+      - 'strategies.py'
+      - 'market_risk.py'
+      - 'trade_costs.py'
+      - 'depth_execution.py'
+      - 'paper_limits.py'
+      - 'scenarios.py'
+      - 'evaluation.py'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_package_architecture.py -v
+      - run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Install wheel and check from outside repository
+        run: python scripts/package_wheel_smoke.py

@@ -31,6 +31,7 @@ Rust collector as its production data source.
 
 - [Historical feature documentation and experiment notes](README_HISTORY.md)
   (preserved original README; historical statements may be superseded).
+- [Python package architecture](PACKAGE_ARCHITECTURE.md)
 - [Rust core](rust-market-core/README.md)
 - [Raw archive](rust-market-live/ARCHIVE.md)
 - [Trade reconciliation](rust-market-live/RECONCILIATION.md)

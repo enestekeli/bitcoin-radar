@@ -5,12 +5,14 @@ on:
       - 'rust-market-core/**'
       - 'scripts/rust_book_parity.py'
       - 'orderbook.py'
+      - 'bitcoin_radar/data/orderbook.py'
       - '.github/workflows/rust-core.yml'
   pull_request:
     paths:
       - 'rust-market-core/**'
       - 'scripts/rust_book_parity.py'
       - 'orderbook.py'
+      - 'bitcoin_radar/data/orderbook.py'
       - '.github/workflows/rust-core.yml'
 permissions:
   contents: read
