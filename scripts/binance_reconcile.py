@@ -314,12 +314,10 @@ def reconcile(market, day, archive, checksum, captures, start_ms=None, end_ms=No
             "missing_notional_usdt": amount(v["missing_notional"]),
             "reference_realized_variation_bps": math.sqrt(v["sum_sq_log_returns"]) * 10_000,
             "reference_return_count": v["return_count"],
-            "reference_range_bps": ratio(v["high"]-v["low"], v["low"]),
-            "scope": "range in percent; not realized volatility"})
-        # Convert percent to basis points exactly; ratio() is percent.
+            "scope": "intraminute trade price range; not realized volatility"})
+        # Convert the intraminute price range to basis points exactly.
         x = (v["high"]-v["low"])*10_000*10**6//v["low"]
         minute_rows[-1]["reference_range_bps"] = f"{x//10**6}.{x%10**6:06d}"
-        minute_rows[-1]["scope"] = "intraminute trade price range; not realized volatility"
     expected = counts["reference"]
     quality_ok = bool(expected and not reference_holes and not trade_span_holes and not span_overlaps
         and not time_backsteps and not live["duplicate_conflicting_rows"]

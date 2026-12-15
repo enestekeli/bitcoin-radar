@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import struct
 import sys
 import tempfile
 import unittest
