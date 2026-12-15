@@ -36,20 +36,36 @@ MIGRATED = {
     "micro_checkpoint": "storage.micro_checkpoint",
     "paper": "simulation.ledger",
     "backtest": "simulation.backtest",
-    "fusion": "orchestration.fusion"
+    "fusion": "orchestration.fusion",
+    "micro_patterns": "analysis.micro_patterns",
+    "microstructure": "analysis.microstructure",
+    "micro_refill": "data.micro_refill",
+    "micro_uncertainty": "research.micro_uncertainty",
+    "micro_library": "storage.micro_library",
+    "micro_archive": "storage.micro_archive",
+    "micro_markout": "research.micro_markout",
+    "micro_maker": "research.micro_maker",
+    "micro_replay": "research.micro_replay",
+    "micro_shadow": "research.micro_shadow",
+    "micro_forward": "research.micro_forward",
+    "micro_review": "research.micro_review",
+    "live": "providers.live",
+    "liquidations": "providers.liquidations",
+    "sources": "orchestration.sources",
+    "historical": "orchestration.historical"
 }
 ALLOWED = {
     "analysis": {"analysis"},
-    "orchestration": {"analysis", "strategy", "orchestration"},
+    "orchestration": {"analysis", "strategy", "orchestration", "data", "providers", "risk", "research"},
     "data": {"data", "analysis"},
     "strategy": {"analysis", "strategy"},
     "risk": {"risk"},
     "execution": {"data", "execution"},
     "simulation": {"simulation", "orchestration", "strategy", "execution"},
-    "providers": {"providers"},
+    "providers": {"providers", "data", "analysis", "storage", "infra"},
     "infra": {"infra"},
     "storage": {"storage", "orchestration", "research", "execution", "infra"},
-    "research": {"research"},
+    "research": {"research", "data", "analysis", "storage", "execution"},
 }
 
 
@@ -104,6 +120,31 @@ class ArchitectureTests(unittest.TestCase):
         with patch("depth_history.log_event") as mocked:
             self.assertIs(canonical.log_event, mocked)
 
+    def test_legacy_micro_cli_entry_points(self):
+        for name in ["micro_markout","micro_maker","micro_replay","micro_forward","micro_review"]:
+            with self.subTest(cli=name):
+                r=subprocess.run([sys.executable,str(ROOT/(name+".py")),"--help"],
+                    cwd=ROOT,capture_output=True,text=True,timeout=30)
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertIn("usage:",r.stdout)
+
+    def test_live_and_research_share_module_identity(self):
+        from live import LiveMarket
+        from bitcoin_radar.providers.live import LiveMarket as CanonicalLive
+        from micro_archive import ArchiveRecorder
+        from bitcoin_radar.storage.micro_archive import ArchiveRecorder as CanonicalArchive
+        from micro_markout import Cost
+        from bitcoin_radar.research.micro_markout import Cost as CanonicalCost
+        from unittest.mock import patch
+        import sources
+        from bitcoin_radar.orchestration import sources as canonical
+        self.assertIs(LiveMarket,CanonicalLive)
+        self.assertIs(ArchiveRecorder,CanonicalArchive)
+        self.assertIs(Cost,CanonicalCost)
+        self.assertIs(pickle.loads(b"cmicro_markout\nCost\n."),CanonicalCost)
+        with patch("sources.get") as mocked:
+            self.assertIs(canonical.get,mocked)
+
     def test_package_has_no_legacy_or_reverse_layer_imports(self):
         for p in (ROOT/"bitcoin_radar").rglob("*.py"):
             layer=p.relative_to(ROOT/"bitcoin_radar").parts[0]
@@ -124,6 +165,8 @@ class ArchitectureTests(unittest.TestCase):
                         target=name.split(".")[1]
                         self.assertIn(target,ALLOWED[layer],f"reverse or undeclared dependency {name} in {p}")
                     else:
+                        if root=="websocket" and layer=="providers" and p.name in ("live.py","liquidations.py"):
+                            continue  # Declared optional live extra, imported only inside stream methods.
                         self.assertIn(root,sys.stdlib_module_names,f"unexpected external/legacy dependency {name} in {p}")
 
 

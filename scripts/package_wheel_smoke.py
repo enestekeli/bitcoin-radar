@@ -21,7 +21,7 @@ def main():
                        cwd=path, env=env, check=True, timeout=120)
         code = """
 from importlib.metadata import version
-assert version('bitcoin-radar-primitives') == '0.2.0'
+assert version('bitcoin-radar-primitives') == '0.3.0'
 from bitcoin_radar.data.orderbook import OrderBook
 from orderbook import OrderBook as OldBook
 from bitcoin_radar.execution.costs import geometry
@@ -39,11 +39,23 @@ from venues import quote as old_quote
 assert AnalysisHistory is OldHistory and Config is OldConfig
 assert PaperLedger is OldLedger and quote is old_quote
 Config().validate()
+from bitcoin_radar.providers.live import LiveMarket
+from live import LiveMarket as OldLive
+from bitcoin_radar.research.micro_markout import MarkoutStudy
+from micro_markout import MarkoutStudy as OldStudy
+from bitcoin_radar.storage.micro_archive import ArchiveRecorder
+from micro_archive import ArchiveRecorder as OldArchive
+from bitcoin_radar.orchestration.sources import get
+from sources import get as old_get
+assert LiveMarket is OldLive and MarkoutStudy is OldStudy
+assert ArchiveRecorder is OldArchive and get is old_get
 import bitcoin_radar
 from pathlib import Path
 assert Path(bitcoin_radar.__file__).resolve().is_relative_to(Path.cwd().resolve())
 """
         subprocess.run([str(python), "-I", "-c", code], cwd=path, env=env, check=True, timeout=30)
+        for name in ["micro_markout","micro_maker","micro_replay","micro_forward","micro_review"]:
+            subprocess.run([str(python), "-I", "-m", name, "--help"], cwd=path, env=env, check=True, timeout=30)
 
 
 if __name__ == "__main__":

@@ -77,3 +77,42 @@ wheel smoke checks cover both import paths.
 - `paper` → `bitcoin_radar.simulation.ledger`
 - `backtest` → `bitcoin_radar.simulation.backtest`
 - `fusion` → `bitcoin_radar.orchestration.fusion`
+
+## Stage C — native Python market ingestion and microstructure research
+
+Adds 16 modules; total 44 implementation modules in 11 layers.
+Moves raw SQLite archive, archive library, pattern detection, refill,
+replay, markout, maker study, uncertainty, shadow and forward review.
+Moves public live/liquidation providers, historical loader and market
+orchestration. Old module aliases retain identity; five legacy CLI
+modules keep their main() dispatch when executed directly or via -m.
+The optional live extra declares websocket-client; offline wheel imports
+and CLI help still need no third-party runtime dependency. The existing
+application requirements are unchanged. CI checks dependency permissions
+(including lazy imports), legacy CLI invocation and wheel imports from
+outside the checkout. Layer permissions are explicit, not a claim that
+all layer-to-layer dependencies form a DAG; storage and research have
+dependencies in both directions on different modules.
+
+The primitives wheel version is 0.3.0. No strategy constants, archive
+schema, endpoints, experiment protocol or paths are intentionally
+changed. App/UI, remaining context collectors, and path-sensitive
+experiment launchers stay outside this migration. No live provider
+connection is performed by the new package smoke tests.
+
+- `micro_patterns` → `bitcoin_radar.analysis.micro_patterns`
+- `microstructure` → `bitcoin_radar.analysis.microstructure`
+- `micro_refill` → `bitcoin_radar.data.micro_refill`
+- `micro_uncertainty` → `bitcoin_radar.research.micro_uncertainty`
+- `micro_library` → `bitcoin_radar.storage.micro_library`
+- `micro_archive` → `bitcoin_radar.storage.micro_archive`
+- `micro_markout` → `bitcoin_radar.research.micro_markout`
+- `micro_maker` → `bitcoin_radar.research.micro_maker`
+- `micro_replay` → `bitcoin_radar.research.micro_replay`
+- `micro_shadow` → `bitcoin_radar.research.micro_shadow`
+- `micro_forward` → `bitcoin_radar.research.micro_forward`
+- `micro_review` → `bitcoin_radar.research.micro_review`
+- `live` → `bitcoin_radar.providers.live`
+- `liquidations` → `bitcoin_radar.providers.liquidations`
+- `sources` → `bitcoin_radar.orchestration.sources`
+- `historical` → `bitcoin_radar.orchestration.historical`
