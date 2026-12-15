@@ -1,4 +1,4 @@
-//! Opt-in bounded public Binance spot capture. No keys, orders or Python integration.
+//! Opt-in bounded multi-venue public market capture. No keys or orders.
 #![forbid(unsafe_code)]
 mod okx;
 mod bybit;
@@ -8,11 +8,12 @@ mod futures_binance;
 mod futures_okx;
 mod hyperliquid;
 mod deribit;
+mod supervisor;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs::OpenOptions, io::{BufWriter, Write}, path::Path, sync::{mpsc, Arc, atomic::{AtomicBool, AtomicU64, Ordering}}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs::OpenOptions, io::{BufWriter, Write}, path::Path, sync::{mpsc, Arc, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -24,6 +25,7 @@ const MAX_SNAPSHOT: usize = 4 * 1024 * 1024;
 const MAX_BUFFER: usize = 2000;
 const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
+const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct Snapshot {
@@ -84,6 +86,7 @@ struct Archive {
     tx: mpsc::SyncSender<String>,
     failed: Arc<AtomicBool>,
     next_seq: AtomicU64,
+    queued_bytes: Arc<AtomicUsize>,
 }
 impl Archive {
     fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
@@ -92,6 +95,8 @@ impl Archive {
         let (tx, rx) = mpsc::sync_channel::<String>(64);
         let failed = Arc::new(AtomicBool::new(false));
         let flag = failed.clone();
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let queued = queued_bytes.clone();
         let writer = thread::spawn(move || {
             let result = (|| {
                 let mut out = BufWriter::new(file);
@@ -104,6 +109,7 @@ impl Archive {
                     out.write_all(line.as_bytes())?;
                     out.write_all(b"\n")?;
                     written += size;
+                    queued.fetch_sub(line.len(), Ordering::AcqRel);
                 }
                 out.flush()?;
                 out.get_ref().sync_all()?;
@@ -112,7 +118,7 @@ impl Archive {
             if result.is_err() { flag.store(true, Ordering::Release); }
             result
         });
-        Ok((Self { tx, failed, next_seq: AtomicU64::new(0) }, writer))
+        Ok((Self { tx, failed, next_seq: AtomicU64::new(0), queued_bytes }, writer))
     }
 
     fn record(&self, kind: &str, session: u64, wall: u64, mono: u64, raw: &str) -> Result<()> {
@@ -123,7 +129,14 @@ impl Archive {
             "receipt_wall_ms":wall,"receipt_mono_ns":mono,"raw":raw}))?;
         // Escaping can expand the original payload. Cap serialized records too.
         if line.len() > 8 * 1024 * 1024 { return Err("archive record too large".into()); }
-        self.tx.try_send(line).map_err(|_| "archive queue full or disconnected")?;
+        let len = line.len();
+        self.queued_bytes.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|
+            n.checked_add(len).filter(|&x| x <= QUEUE_BYTES))
+            .map_err(|_| "archive queue byte limit reached")?;
+        if self.tx.try_send(line).is_err() {
+            self.queued_bytes.fetch_sub(len,Ordering::AcqRel);
+            return Err("archive queue full or disconnected".into());
+        }
         self.next_seq.store(seq + 1, Ordering::Relaxed);
         Ok(())
     }
@@ -241,21 +254,35 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures|bybit-futures|hyperliquid|deribit-options]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--multi" {
+        let dir = args.next().ok_or("missing new multi capture directory")?;
+        let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
+        let selection = args.next().unwrap_or_else(||"all".into());
+        if args.next().is_some() || !(1..=3600).contains(&seconds) {return Err("invalid duration/arguments".into());}
+        return supervisor::run(Path::new(&dir),seconds,&selection).await;
+    }
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
-    let venue = args.next().unwrap_or_else(|| "binance".into());
+    let venue = args.next().unwrap_or_else(||"binance".into());
+    if args.next().is_some() || !(1..=3600).contains(&seconds) {return Err("invalid duration/arguments".into());}
+    let report = capture(Path::new(&path),seconds,venue,Instant::now()).await?;
+    println!("{}",serde_json::to_string(&report)?);
+    if report["ok"].as_bool()!=Some(true) {return Err("insufficient accepted market events".into());}
+    Ok(())
+}
+
+async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serde_json::Value>{
     let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" | "bybit-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", "hyperliquid" | "deribit-options" => "BTC", _ => return Err("unknown venue".into()) };
-    if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
     let futures = matches!(venue.as_str(), "binance-futures" | "okx-futures" | "bybit-futures" | "hyperliquid");
     let options = venue == "deribit-options";
     let market = if options { "btc_settled_options" } else if venue == "hyperliquid" { "usdc_collateral_perpetual" } else if futures { "usdt_perpetual" } else { "spot" };
     let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", "deribit-options" => "deribit", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
-    let (archive, writer) = Archive::open(Path::new(&path))?;
-    let start = Instant::now();
+    let (archive, writer) = Archive::open(path)?;
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
-    let result: Result<()> = async {
+    let started_mono_ns = mono_ns(start);
+    let result: Result<serde_json::Value> = async {
         archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":source,"market":market,"symbol":symbol,"requested_seconds":seconds}).to_string())?;
         while start.elapsed() < duration {
             counts.sessions += 1;
@@ -289,7 +316,7 @@ async fn main() -> Result<()> {
                 Ok(Ok(())) => return Err("unexpected session completion".into()),
                 Ok(Err(err)) => {
                     counts.interruptions += 1;
-                    eprintln!("session {id} interrupted: {err}");
+                    eprintln!("{venue} session {id} interrupted: {err}");
                     // Do not write a clean terminal marker after an archive failure.
                     if archive.failed.load(Ordering::Acquire) || err.to_string().starts_with("archive ") { return Err(err); }
                     archive.record("session_error",id,wall_ms()?,mono_ns(start),"interrupted")?;
@@ -305,15 +332,18 @@ async fn main() -> Result<()> {
         if matches!(venue.as_str(), "okx-futures" | "bybit-futures" | "hyperliquid") { summary["funding"] = json!(counts.funding); summary["index"] = json!(counts.index); }
         if options { summary["option_catalog"] = json!(counts.option_catalog); summary["option_chain"] = json!(counts.option_chain); summary["option_rows"] = json!(counts.option_rows); summary["oi_delay_seconds"] = json!(28800); }
         archive.record("run_end",0,wall_ms()?,mono_ns(start),&summary.to_string())?;
-        Ok(())
+        Ok(summary)
     }.await;
     drop(archive);
-    let bytes = writer.join().map_err(|_| "archive writer panicked")??;
-    println!("capture bytes={bytes} counts={counts:?}");
-    result?;
-    if if options { counts.option_catalog == 0 || counts.option_chain == 0 || counts.option_rows == 0 } else { (if futures { counts.mark == 0 || counts.depth == 0 } else { counts.depth == 0 }) || counts.trade == 0 } { return Err("insufficient accepted market events".into()); }
-    // A successful bounded capture is not proof of complete coverage.
-    Ok(())
+    // Joining/flushing a writer must not block another venue's async worker.
+    let bytes = tokio::task::spawn_blocking(move || writer.join().map_err(|_| "archive writer panicked"))
+        .await???;
+    let summary=result?;
+    let ok=if options {counts.option_catalog>0&&counts.option_chain>0&&counts.option_rows>0}
+        else{counts.depth>0&&counts.trade>0&&(!futures||counts.mark>0)};
+    Ok(json!({"mode":venue,"ok":ok,"bytes":bytes,"started_mono_ns":started_mono_ns,
+        "finished_mono_ns":mono_ns(start),"summary":summary,
+        "scope":"accepted market samples present; not complete coverage"}))
 }
 
 #[cfg(test)]
@@ -342,6 +372,15 @@ mod tests {
         assert_eq!((counts.old,counts.depth),(1,1));
         assert!(apply_depth(&mut book,event(13,13),3,&mut counts).is_err());
         assert!(book.book().last_id().is_none());
+    }
+    #[test]
+    fn archive_byte_budget_rejection_does_not_advance_sequence() {
+        let (tx,_rx)=mpsc::sync_channel(1);
+        let a=Archive{tx,failed:Arc::new(AtomicBool::new(false)),next_seq:AtomicU64::new(0),
+            queued_bytes:Arc::new(AtomicUsize::new(QUEUE_BYTES))};
+        assert!(a.record("event",1,2,3,"x").is_err());
+        assert_eq!(a.next_seq.load(Ordering::Relaxed),0);
+        assert_eq!(a.queued_bytes.load(Ordering::Relaxed),QUEUE_BYTES);
     }
     #[test]
     fn archive_preserves_raw_and_refuses_overwrite() {
