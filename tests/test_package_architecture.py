@@ -52,20 +52,40 @@ MIGRATED = {
     "live": "providers.live",
     "liquidations": "providers.liquidations",
     "sources": "orchestration.sources",
-    "historical": "orchestration.historical"
+    "historical": "orchestration.historical",
+    "news": "providers.news",
+    "economic": "providers.economic",
+    "fomc": "providers.fomc",
+    "etf": "providers.etf",
+    "macro_context": "providers.macro_context",
+    "macro_surprise": "providers.macro_surprise",
+    "holders": "providers.holders",
+    "memes": "providers.memes",
+    "chain_transfers": "providers.chain_transfers",
+    "llm_explain": "providers.llm_explain",
+    "launch_research": "providers.launch_research",
+    "alerts": "infra.alerts",
+    "watchlist": "storage.watchlist",
+    "watch_scanner": "orchestration.watch_scanner",
+    "watch_security": "orchestration.watch_security",
+    "risk_monitor": "orchestration.risk_monitor",
+    "auto_paper": "simulation.auto_paper",
+    "research": "orchestration.research",
+    "news_reaction": "orchestration.news_reaction",
+    "gate_contrast": "research.gate_contrast"
 }
 ALLOWED = {
     "analysis": {"analysis"},
-    "orchestration": {"analysis", "strategy", "orchestration", "data", "providers", "risk", "research"},
+    "orchestration": {"analysis", "strategy", "orchestration", "data", "providers", "risk", "research", "infra", "simulation"},
     "data": {"data", "analysis"},
     "strategy": {"analysis", "strategy"},
     "risk": {"risk"},
     "execution": {"data", "execution"},
-    "simulation": {"simulation", "orchestration", "strategy", "execution"},
-    "providers": {"providers", "data", "analysis", "storage", "infra"},
+    "simulation": {"simulation", "orchestration", "strategy", "execution", "infra"},
+    "providers": {"providers", "data", "analysis", "storage", "infra", "orchestration"},
     "infra": {"infra"},
-    "storage": {"storage", "orchestration", "research", "execution", "infra"},
-    "research": {"research", "data", "analysis", "storage", "execution"},
+    "storage": {"storage", "orchestration", "research", "execution", "infra", "providers"},
+    "research": {"research", "data", "analysis", "storage", "execution", "orchestration"},
 }
 
 
@@ -144,6 +164,21 @@ class ArchitectureTests(unittest.TestCase):
         self.assertIs(pickle.loads(b"cmicro_markout\nCost\n."),CanonicalCost)
         with patch("sources.get") as mocked:
             self.assertIs(canonical.get,mocked)
+
+    def test_context_collectors_and_research_identity(self):
+        from research import LOCK, compare_strategies
+        from bitcoin_radar.orchestration import research as canonical
+        from watchlist import Watchlist
+        from bitcoin_radar.storage.watchlist import Watchlist as NewWatchlist
+        from auto_paper import AutoPaper
+        from bitcoin_radar.simulation.auto_paper import AutoPaper as NewAutoPaper
+        from unittest.mock import patch
+        self.assertIs(LOCK, canonical.LOCK)
+        self.assertIs(compare_strategies, canonical.compare_strategies)
+        self.assertIs(Watchlist, NewWatchlist)
+        self.assertIs(AutoPaper, NewAutoPaper)
+        with patch("research.historical") as mocked:
+            self.assertIs(canonical.historical, mocked)
 
     def test_package_has_no_legacy_or_reverse_layer_imports(self):
         for p in (ROOT/"bitcoin_radar").rglob("*.py"):

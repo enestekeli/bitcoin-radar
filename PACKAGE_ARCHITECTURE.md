@@ -116,3 +116,48 @@ connection is performed by the new package smoke tests.
 - `liquidations` → `bitcoin_radar.providers.liquidations`
 - `sources` → `bitcoin_radar.orchestration.sources`
 - `historical` → `bitcoin_radar.orchestration.historical`
+
+## Stage D — context providers and service orchestration
+
+Adds 20 existing implementation modules: total 64 across 11 layers.
+News, economic calendar, FOMC, ETF, macro context, token/holder
+providers, watchlist services, notifications, risk monitoring, virtual
+auto-paper service and historical research orchestration now use
+canonical imports. The compatibility aliases preserve module identity
+and shared locks; no new provider or service is enabled. Existing
+configuration, endpoints, database paths, default risk thresholds,
+paper-trading conditions and frozen research protocols are unchanged.
+
+The primitives wheel version is 0.4.0. The optional context extra
+declares tzdata for calendar operations on systems lacking an IANA
+timezone database. Live extra remains optional. Offline smoke checks
+do not perform network operations or install extras. The full app
+continues using requirements.txt. Context features are not newly
+validated against live providers by this migration.
+
+Layer import permissions expand to cover existing dependencies.
+They do not guarantee layer-level acyclicity. The app entry point
+and protocol-sensitive experiment modules remain in the checkout;
+their data paths and startup/shutdown lifecycle require a separate
+migration. No claim that the whole application is installable yet.
+
+- `news` → `bitcoin_radar.providers.news`
+- `economic` → `bitcoin_radar.providers.economic`
+- `fomc` → `bitcoin_radar.providers.fomc`
+- `etf` → `bitcoin_radar.providers.etf`
+- `macro_context` → `bitcoin_radar.providers.macro_context`
+- `macro_surprise` → `bitcoin_radar.providers.macro_surprise`
+- `holders` → `bitcoin_radar.providers.holders`
+- `memes` → `bitcoin_radar.providers.memes`
+- `chain_transfers` → `bitcoin_radar.providers.chain_transfers`
+- `llm_explain` → `bitcoin_radar.providers.llm_explain`
+- `launch_research` → `bitcoin_radar.providers.launch_research`
+- `alerts` → `bitcoin_radar.infra.alerts`
+- `watchlist` → `bitcoin_radar.storage.watchlist`
+- `watch_scanner` → `bitcoin_radar.orchestration.watch_scanner`
+- `watch_security` → `bitcoin_radar.orchestration.watch_security`
+- `risk_monitor` → `bitcoin_radar.orchestration.risk_monitor`
+- `auto_paper` → `bitcoin_radar.simulation.auto_paper`
+- `research` → `bitcoin_radar.orchestration.research`
+- `news_reaction` → `bitcoin_radar.orchestration.news_reaction`
+- `gate_contrast` → `bitcoin_radar.research.gate_contrast`

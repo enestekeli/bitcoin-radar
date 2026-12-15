@@ -4,16 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bitcoin-radar-primitives"
-version = "0.3.0"
+version = "0.4.0"
 description = "Read-only market data and deterministic research primitives"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 live = ["websocket-client>=1.8,<2"]
+context = ["tzdata>=2025.2"]
 
 [tool.setuptools]
-py-modules = ["data_cache", "orderbook", "tradeflow", "derivatives", "structure", "volume_profile", "flow_context", "engine", "micro_regime", "walls", "strategies", "market_risk", "trade_costs", "depth_execution", "paper_limits", "scenarios", "evaluation", "venues", "oi_history", "system_log", "runtime_metrics", "analysis_history", "opportunities", "depth_history", "micro_checkpoint", "paper", "backtest", "fusion", "micro_patterns", "microstructure", "micro_refill", "micro_uncertainty", "micro_library", "micro_archive", "micro_markout", "micro_maker", "micro_replay", "micro_shadow", "micro_forward", "micro_review", "live", "liquidations", "sources", "historical"]
+py-modules = ["data_cache", "orderbook", "tradeflow", "derivatives", "structure", "volume_profile", "flow_context", "engine", "micro_regime", "walls", "strategies", "market_risk", "trade_costs", "depth_execution", "paper_limits", "scenarios", "evaluation", "venues", "oi_history", "system_log", "runtime_metrics", "analysis_history", "opportunities", "depth_history", "micro_checkpoint", "paper", "backtest", "fusion", "micro_patterns", "microstructure", "micro_refill", "micro_uncertainty", "micro_library", "micro_archive", "micro_markout", "micro_maker", "micro_replay", "micro_shadow", "micro_forward", "micro_review", "live", "liquidations", "sources", "historical", "news", "economic", "fomc", "etf", "macro_context", "macro_surprise", "holders", "memes", "chain_transfers", "llm_explain", "launch_research", "alerts", "watchlist", "watch_scanner", "watch_security", "risk_monitor", "auto_paper", "research", "news_reaction", "gate_contrast"]
 
 [tool.setuptools.packages.find]
 include = ["bitcoin_radar", "bitcoin_radar.*"]

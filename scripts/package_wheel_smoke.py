@@ -21,7 +21,7 @@ def main():
                        cwd=path, env=env, check=True, timeout=120)
         code = """
 from importlib.metadata import version
-assert version('bitcoin-radar-primitives') == '0.3.0'
+assert version('bitcoin-radar-primitives') == '0.4.0'
 from bitcoin_radar.data.orderbook import OrderBook
 from orderbook import OrderBook as OldBook
 from bitcoin_radar.execution.costs import geometry
@@ -49,6 +49,19 @@ from bitcoin_radar.orchestration.sources import get
 from sources import get as old_get
 assert LiveMarket is OldLive and MarkoutStudy is OldStudy
 assert ArchiveRecorder is OldArchive and get is old_get
+from bitcoin_radar.orchestration.research import LOCK
+from research import LOCK as OldLock
+from bitcoin_radar.providers.economic import EconomicCalendar
+from economic import EconomicCalendar as OldCalendar
+from bitcoin_radar.providers.news import NewsCollector
+from news import NewsCollector as OldNews
+from bitcoin_radar.storage.watchlist import Watchlist
+from watchlist import Watchlist as OldWatchlist
+from bitcoin_radar.simulation.auto_paper import AutoPaper
+from auto_paper import AutoPaper as OldAutoPaper
+assert LOCK is OldLock and EconomicCalendar is OldCalendar
+assert NewsCollector is OldNews and Watchlist is OldWatchlist
+assert AutoPaper is OldAutoPaper
 import bitcoin_radar
 from pathlib import Path
 assert Path(bitcoin_radar.__file__).resolve().is_relative_to(Path.cwd().resolve())
