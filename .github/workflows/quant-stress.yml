@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'quant_stress.py'
+      - 'bitcoin_radar/research/quant_stress.py'
+      - 'bitcoin_radar/research/protocol_resources.py'
       - 'research/cost-stress-v1.json'
       - '.github/workflows/quant-stress.yml'
   workflow_dispatch:

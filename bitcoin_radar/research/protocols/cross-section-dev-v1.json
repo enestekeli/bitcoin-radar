@@ -1,0 +1,39 @@
+{
+  "protocol": "cross-section-dev-v1",
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "ADAUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "LTCUSDT",
+    "LINKUSDT",
+    "DOTUSDT"
+  ],
+  "warmup_start": "2021-10-01",
+  "development_start": "2021-12-01",
+  "development_end": "2024-12-01",
+  "interval": "4h",
+  "primary_strategy": "adaptive",
+  "config": {
+    "fast": 21,
+    "slow": 50,
+    "atr_stop": 2,
+    "reward_multiple": 2,
+    "fee_bps": 10,
+    "slippage_bps": 5,
+    "allocation": 0.1,
+    "risk_fraction": 0.005,
+    "trailing": false,
+    "min_target_cost_multiple": 4
+  },
+  "bootstrap": {
+    "cluster_days": 7,
+    "draws": 2000,
+    "seed": 20261214,
+    "min_clusters": 30
+  },
+  "scope": "Fixed retrospective convenience basket, development only. Survivorship/selection bias remains; no validation/holdout, promotion, pooled capital or strategy tuning."
+}

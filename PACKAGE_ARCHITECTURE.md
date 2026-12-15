@@ -185,3 +185,34 @@ are changed. Existing startup test still checks real resolver lifecycle
 and prospective recording with unrelated external workers mocked.
 Wheel version 0.5.0. Remaining path-sensitive experiment CLIs are
 outside this stage. No live provider validation is implied.
+
+## Stage F — quantitative research tools
+
+Moves the remaining nine root implementation modules, totaling 79
+migrated modules across 12 layers. All former top-level implementation
+entry points are compatibility aliases or CLI dispatchers. Eight
+original frozen JSON protocols remain unchanged at their checkout
+paths, with byte-identical wheel resources. Tests compare both copies
+and the protocol reader digests. Wheel version 0.6.0.
+
+Existing research CLI defaults still use their checkout data folders.
+Installed research CLIs that download or write development datasets
+require an explicit --data-root. CLI help and missing-data-root
+checks run offline. Diagnostic network probes remain explicit
+commands. Existing development and provider-diagnostic CI triggers
+are preserved and also track the moved canonical paths; those jobs
+can perform their pre-existing public network requests. No new
+strategies, trial grids, holdout access, endpoints or data policies.
+The web application still requires a checkout containing index.html;
+standalone UI distribution and a new experiment registry are separate
+work, not implemented here. No live market qualification is implied.
+
+- `quant_archive` → `bitcoin_radar.research.quant_archive`
+- `quant_lab` → `bitcoin_radar.research.quant_lab`
+- `quant_review` → `bitcoin_radar.research.quant_review`
+- `quant_stress` → `bitcoin_radar.research.quant_stress`
+- `cross_section` → `bitcoin_radar.research.cross_section`
+- `perp_research` → `bitcoin_radar.research.perp_research`
+- `selector_research` → `bitcoin_radar.research.selector_research`
+- `liquidity_horizon` → `bitcoin_radar.research.liquidity_horizon`
+- `diagnostics` → `bitcoin_radar.application.diagnostics`

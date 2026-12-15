@@ -1,0 +1,35 @@
+{
+  "protocol": "cost-stress-v1",
+  "baseline_commit": "23c3f438a4cba58c4f54a5cd6d9c73d45470c35b",
+  "baseline_run": 48188764533,
+  "interval": "4h",
+  "strategies": [
+    "trend",
+    "mean_reversion",
+    "breakout",
+    "adaptive"
+  ],
+  "filter_multiples": [
+    0,
+    4
+  ],
+  "costs": [
+    {
+      "id": "reference",
+      "fee_bps": 10,
+      "slippage_bps": 5
+    },
+    {
+      "id": "moderate",
+      "fee_bps": 15,
+      "slippage_bps": 10
+    },
+    {
+      "id": "severe",
+      "fee_bps": 20,
+      "slippage_bps": 15
+    }
+  ],
+  "expected_trials": 24,
+  "selection": "Report every row; no winner selection, parameter optimization or validation access. All costs are hypothetical per side; filter may change eligibility. Fixed zero-filter pairs isolate cost sensitivity without the entry cost gate, but sizing and trades may still change. No real fee claim."
+}

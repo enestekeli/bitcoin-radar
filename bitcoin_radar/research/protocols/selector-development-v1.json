@@ -1,0 +1,15 @@
+{
+  "protocol": "selector-development-v1",
+  "symbol": "BTCUSDT",
+  "mode": "auto",
+  "warmup_hourly_start": "2024-02-01",
+  "warmup_minute_start": "2024-10-01",
+  "start": "2024-11-01",
+  "end": "2024-12-01",
+  "decision_stride_minutes": 5,
+  "closed_bars": 250,
+  "forward_minutes": 60,
+  "fee_bps": 10,
+  "slippage_bps": 5,
+  "scope": "Development only; fixed illustrative month; no gate replay, portfolio, tuning or promotion."
+}

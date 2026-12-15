@@ -21,7 +21,7 @@ def main():
                        cwd=path, env=env, check=True, timeout=120)
         code = """
 from importlib.metadata import version
-assert version('bitcoin-radar-primitives') == '0.5.0'
+assert version('bitcoin-radar-primitives') == '0.6.0'
 from bitcoin_radar.data.orderbook import OrderBook
 from orderbook import OrderBook as OldBook
 from bitcoin_radar.execution.costs import geometry
@@ -70,6 +70,17 @@ from prospective_v2 import protocol as old_v2
 assert app is server and v2 is old_v2
 assert v1()[0]['protocol']=='prospective-shadow-v1'
 assert v2()[0]['protocol']=='prospective-shadow-v2'
+from bitcoin_radar.research.protocol_resources import NAMES, read_protocol
+from bitcoin_radar.research.quant_lab import protocol as quant
+from bitcoin_radar.research.quant_stress import stress_protocol
+from bitcoin_radar.research.cross_section import protocol as cross
+from bitcoin_radar.research.perp_research import protocol as perp
+from bitcoin_radar.research.selector_research import protocol as selector
+from bitcoin_radar.research.liquidity_horizon import protocol as liquidity
+assert len(NAMES)==8
+for reader in (quant,stress_protocol,cross,perp,selector,liquidity):
+    payload,digest=reader()
+    assert isinstance(payload,dict) and len(digest)==64
 import bitcoin_radar
 from pathlib import Path
 assert Path(bitcoin_radar.__file__).resolve().is_relative_to(Path.cwd().resolve())
@@ -77,6 +88,13 @@ assert Path(bitcoin_radar.__file__).resolve().is_relative_to(Path.cwd().resolve(
         subprocess.run([str(python), "-I", "-c", code], cwd=path, env=env, check=True, timeout=30)
         for name in ["micro_markout","micro_maker","micro_replay","micro_forward","micro_review"]:
             subprocess.run([str(python), "-I", "-m", name, "--help"], cwd=path, env=env, check=True, timeout=30)
+
+        for name in ["quant_lab","quant_review","quant_stress","cross_section","perp_research","selector_research","liquidity_horizon","diagnostics"]:
+            subprocess.run([str(python), "-I", "-m", name, "--help"], cwd=path, env=env, check=True, timeout=30)
+        for name in ["quant_lab","quant_stress","cross_section","perp_research","selector_research"]:
+            blocked=subprocess.run([str(python), "-I", "-m", name], cwd=path, env=env, capture_output=True, text=True, timeout=30)
+            if blocked.returncode == 0 or "requires --data-root" not in blocked.stderr:
+                raise AssertionError(f"{name}: missing installed data-root guard: {blocked.stderr}")
 
 
 if __name__ == "__main__":

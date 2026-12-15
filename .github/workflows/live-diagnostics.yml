@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'diagnostics.py'
+      - 'bitcoin_radar/application/diagnostics.py'
       - '.github/workflows/live-diagnostics.yml'
 permissions:
   contents: read

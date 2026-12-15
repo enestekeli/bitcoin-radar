@@ -1,0 +1,16 @@
+{
+  "protocol": "perp-direction-development-v1",
+  "symbol": "BTCUSDT",
+  "instrument": "USD-M perpetual",
+  "warmup": "2024-09-01",
+  "start": "2024-11-01",
+  "end": "2024-12-01",
+  "interval": "4h",
+  "fast": 21,
+  "slow": 50,
+  "hold_bars": 3,
+  "fee_bps": 10,
+  "slippage_bps": 5,
+  "funding_hours": 8,
+  "scope": "Development-only fixed directional markouts; no leverage, margin, liquidation, portfolio, selection or promotion."
+}

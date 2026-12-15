@@ -1,0 +1,43 @@
+{
+  "version": "liquidity-horizon-development-v1",
+  "horizons_seconds": [
+    5,
+    30,
+    60,
+    300,
+    900
+  ],
+  "primary": {
+    "scenario": "moderate",
+    "horizon_seconds": 300
+  },
+  "qty_btc": 0.01,
+  "costs": [
+    {
+      "name": "reference",
+      "latency_ms": 100,
+      "fee_bps": 5,
+      "slippage_bps": 1
+    },
+    {
+      "name": "moderate",
+      "latency_ms": 250,
+      "fee_bps": 10,
+      "slippage_bps": 2
+    },
+    {
+      "name": "severe",
+      "latency_ms": 500,
+      "fee_bps": 10,
+      "slippage_bps": 5
+    }
+  ],
+  "cooldown_seconds": 20,
+  "matched_block_seconds": 3600,
+  "minimum_candidates_resolved": 100,
+  "minimum_controls_resolved": 100,
+  "minimum_resolution_fraction": 0.9,
+  "minimum_matched_blocks": 20,
+  "minimum_contributing_captures": 3,
+  "scope": "Exploratory development only; no automatic strategy selection or promotion. Primary contrast fixed before replay; no inference from overlapping observations."
+}

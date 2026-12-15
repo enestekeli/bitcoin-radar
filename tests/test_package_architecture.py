@@ -78,7 +78,16 @@ MIGRATED = {
     "prospective_resolver": "research.prospective_resolver",
     "prospective_v2": "research.prospective_v2",
     "research_mode": "research.mode",
-    "app": "application.server"
+    "app": "application.server",
+    "quant_archive": "research.quant_archive",
+    "quant_lab": "research.quant_lab",
+    "quant_review": "research.quant_review",
+    "quant_stress": "research.quant_stress",
+    "cross_section": "research.cross_section",
+    "perp_research": "research.perp_research",
+    "selector_research": "research.selector_research",
+    "liquidity_horizon": "research.liquidity_horizon",
+    "diagnostics": "application.diagnostics"
 }
 ALLOWED = {
     "analysis": {"analysis"},
@@ -92,7 +101,7 @@ ALLOWED = {
     "infra": {"infra"},
     "storage": {"storage", "orchestration", "research", "execution", "infra", "providers"},
     "research": {"research", "data", "analysis", "storage", "execution", "orchestration", "infra", "simulation"},
-    "application": {"application", "orchestration", "providers", "simulation", "storage", "infra", "research"},
+    "application": {"application", "orchestration", "providers", "simulation", "storage", "infra", "research", "data"},
 }
 
 
@@ -213,6 +222,33 @@ class ArchitectureTests(unittest.TestCase):
         with patch("app.PAPER") as ledger:
             self.assertIs(server.PAPER,ledger)
 
+    def test_quant_protocols_and_data_root(self):
+        import hashlib
+        import tempfile
+        from bitcoin_radar.research.protocol_resources import read_protocol, data_root
+        pairs = {"quant_protocol.json":"quant_lab","cost-stress-v1.json":"quant_stress","cross-section-dev-v1.json":"cross_section","perp-direction-development-v1.json":"perp_research","selector-development-v1.json":"selector_research","liquidity-horizon-development-v1.json":"liquidity_horizon"}
+        with tempfile.TemporaryDirectory() as d:
+            for name, module in pairs.items():
+                source = ROOT/name if name=="quant_protocol.json" else ROOT/"research"/name
+                raw=source.read_bytes()
+                self.assertEqual(raw,(ROOT/"bitcoin_radar"/"research"/"protocols"/name).read_bytes())
+                self.assertEqual(raw,read_protocol(d,name))
+                m=importlib.import_module(module)
+                reader=m.stress_protocol if module=="quant_stress" else m.protocol
+                self.assertEqual(reader()[1],hashlib.sha256(raw).hexdigest())
+            self.assertEqual(data_root(ROOT,"quant_data"),ROOT/"quant_data")
+            with self.assertRaises(SystemExit):
+                data_root(d,"quant_data")
+            self.assertEqual(data_root(d,"quant_data",d),pathlib.Path(d).resolve())
+
+    def test_research_cli_help(self):
+        for name in ["quant_lab","quant_review","quant_stress","cross_section","perp_research","selector_research","liquidity_horizon","diagnostics"]:
+            with self.subTest(cli=name):
+                r=subprocess.run([sys.executable,str(ROOT/(name+".py")),"--help"],
+                    cwd=ROOT,capture_output=True,text=True,timeout=30)
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertIn("usage:",r.stdout)
+
     def test_package_has_no_legacy_or_reverse_layer_imports(self):
         for p in (ROOT/"bitcoin_radar").rglob("*.py"):
             layer=p.relative_to(ROOT/"bitcoin_radar").parts[0]
@@ -233,7 +269,7 @@ class ArchitectureTests(unittest.TestCase):
                         target=name.split(".")[1]
                         self.assertIn(target,ALLOWED[layer],f"reverse or undeclared dependency {name} in {p}")
                     else:
-                        if root=="websocket" and layer=="providers" and p.name in ("live.py","liquidations.py"):
+                        if root=="websocket" and ((layer=="providers" and p.name in ("live.py","liquidations.py")) or (layer=="application" and p.name=="diagnostics.py")):
                             continue  # Declared optional live extra, imported only inside stream methods.
                         self.assertIn(root,sys.stdlib_module_names,f"unexpected external/legacy dependency {name} in {p}")
 

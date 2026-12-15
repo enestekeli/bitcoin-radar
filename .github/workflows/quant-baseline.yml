@@ -4,6 +4,9 @@ on:
     paths:
       - 'quant_lab.py'
       - 'quant_archive.py'
+      - 'bitcoin_radar/research/quant_lab.py'
+      - 'bitcoin_radar/research/quant_archive.py'
+      - 'bitcoin_radar/research/protocol_resources.py'
       - 'quant_protocol.json'
       - '.github/workflows/quant-baseline.yml'
   workflow_dispatch:
