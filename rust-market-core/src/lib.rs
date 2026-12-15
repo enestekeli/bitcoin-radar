@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+pub mod quality;
+
 pub const SCALE: u64 = 100_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -35,3 +35,5 @@ jobs:
       - run: cargo +stable test --locked --release --manifest-path rust-market-core/Cargo.toml
       - run: cargo +stable build --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_replay
       - run: python scripts/rust_book_parity.py --binary ${{ matrix.binary }}
+
+      - run: cargo +stable run --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_bench
