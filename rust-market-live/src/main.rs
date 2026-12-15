@@ -13,6 +13,7 @@ mod normalize;
 mod data_quality;
 mod cross_venue;
 mod instrument_meta;
+mod fx;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -259,6 +260,20 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--fx-capture" {
+        let output=args.next().ok_or("missing new FX archive")?;
+        let rounds=args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(12);
+        if args.next().is_some()||!(1..=360).contains(&rounds){return Err("invalid FX rounds".into());}
+        return fx::capture(Path::new(&output),rounds).await;
+    }
+    if path == "--fx-quote" {
+        let input=args.next().ok_or("missing FX archive")?;
+        let asset=args.next().ok_or("missing USDT or USDC")?;
+        let at=args.next().ok_or("missing receipt epoch milliseconds")?.parse::<u64>()?;
+        let amount=args.next().ok_or("missing amount")?;
+        if args.next().is_some(){return Err("unexpected FX argument".into());}
+        return fx::quote(Path::new(&input),&asset,at,&amount);
+    }
     if path == "--instrument-meta" {
         let output=args.next().ok_or("missing new metadata file")?;
         if args.next().is_some(){return Err("unexpected metadata argument".into());}
