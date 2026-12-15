@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("okx", "usdt_perpetual", "BTC-USDT-SWAP"), ("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -95,7 +95,7 @@ def audit(path):
                 require(raw == ("time limit" if kind == "session_end" else "interrupted"), "invalid terminal reason")
                 active = False
             elif kind in ("oi", "oi_error"):
-                require(active and sid == session and meta["market"] == "usdt_perpetual", "OI outside futures session")
+                require(active and sid == session and meta["market"] == "usdt_perpetual" and meta["venue"] == "binance", "OI outside Binance futures session")
                 if kind == "oi_error":
                     require(raw == "unavailable_or_invalid", "invalid OI error marker")
                 else:
@@ -122,6 +122,20 @@ def audit(path):
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["market"] == "usdt_perpetual" and meta["venue"] == "okx":
+                        arg = payload.get("arg")
+                        require(type(arg) is dict, "missing OKX swap arg")
+                        channel = arg.get("channel")
+                        categories = {"books5":"raw_depth", "trades":"raw_trade", "mark-price":"raw_mark", "index-tickers":"raw_index", "funding-rate":"raw_funding", "open-interest":"raw_oi"}
+                        require(type(channel) is str and channel in categories, "unknown OKX swap channel")
+                        symbol = "BTC-USDT" if channel == "index-tickers" else "BTC-USDT-SWAP"
+                        require(arg.get("instId") == symbol, "wrong OKX swap symbol")
+                        if payload.get("event") == "subscribe":
+                            counts["raw_control"] += 1
+                        else:
+                            data = payload.get("data")
+                            require(type(data) is list and bool(data) and all(type(d) is dict and (channel == "books5" or d.get("instId") == symbol) for d in data), "invalid OKX swap data")
+                            counts[categories[channel]] += 1
                     elif meta["market"] == "usdt_perpetual":
                         stream, data = payload.get("stream"), payload.get("data")
                         require(type(data) is dict and ("st" not in data or type(data["st"]) is int and data["st"] == 1), "wrong futures market")
@@ -218,6 +232,8 @@ def audit(path):
                     expected |= {"mark", "liquidation"}
                     if type(summary) is dict and ("oi" in summary or "oi_errors" in summary):
                         expected |= {"oi", "oi_errors"}
+                    if meta["venue"] == "okx":
+                        expected |= {"oi", "oi_errors", "funding", "index"}
                 require(type(summary) is dict and set(summary) == expected
                         and all(integer(x) for x in summary.values()), "invalid summary")
                 require(summary["sessions"] == session and summary["interruptions"] == counts["session_error"],
@@ -227,6 +243,8 @@ def audit(path):
                         "accepted counters exceed archived input")
                 if meta["market"] == "usdt_perpetual":
                     require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] , "futures counters exceed archived input")
+                    if meta["venue"] == "okx":
+                        require(summary["funding"] <= counts["raw_funding"] and summary["index"] <= counts["raw_index"] and summary["liquidation"] == 0, "OKX swap summary mismatch")
                     if "oi" in summary:
                         require(summary["oi"] <= counts["raw_oi"] and summary["oi_errors"] == counts["oi_error"], "OI summary mismatch")
                     else:

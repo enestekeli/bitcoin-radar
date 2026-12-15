@@ -5,6 +5,7 @@ mod bybit;
 mod coinbase;
 mod kraken;
 mod futures_binance;
+mod futures_okx;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -129,7 +130,7 @@ impl Archive {
 #[derive(Default, Debug)]
 struct Counts {
     depth: u64, trade: u64, old: u64, sessions: u64, interruptions: u64,
-    mark: u64, liquidation: u64, oi: u64, oi_errors: u64,
+    mark: u64, liquidation: u64, oi: u64, oi_errors: u64, funding: u64, index: u64,
 }
 
 async fn snapshot(client: &reqwest::Client) -> Result<String> {
@@ -238,14 +239,14 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
     let venue = args.next().unwrap_or_else(|| "binance".into());
-    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" => "BTCUSDT", "okx" => "BTC-USDT", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", _ => return Err("unknown venue".into()) };
+    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
-    let futures = venue == "binance-futures";
+    let futures = matches!(venue.as_str(), "binance-futures" | "okx-futures");
     let market = if futures { "usdt_perpetual" } else { "spot" };
-    let source = if futures { "binance" } else { venue.as_str() };
+    let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
     let start = Instant::now();
@@ -268,6 +269,8 @@ async fn main() -> Result<()> {
                 timeout(limit,coinbase::session(&archive,start,id,&mut counts)).await
             } else if venue == "kraken" {
                 timeout(limit,kraken::session(&archive,start,id,&mut counts)).await
+            } else if venue == "okx-futures" {
+                timeout(limit,futures_okx::session(&archive,start,id,&mut counts)).await
             } else if futures {
                 timeout(limit,futures_binance::session(&client,&archive,start,id,&mut counts)).await
             } else {
@@ -290,6 +293,7 @@ async fn main() -> Result<()> {
         }
         let mut summary = json!({"depth":counts.depth,"trade":counts.trade,"old":counts.old,"sessions":counts.sessions,"interruptions":counts.interruptions});
         if futures { summary["mark"] = json!(counts.mark); summary["liquidation"] = json!(counts.liquidation); summary["oi"] = json!(counts.oi); summary["oi_errors"] = json!(counts.oi_errors); }
+        if venue == "okx-futures" { summary["funding"] = json!(counts.funding); summary["index"] = json!(counts.index); }
         archive.record("run_end",0,wall_ms()?,mono_ns(start),&summary.to_string())?;
         Ok(())
     }.await;

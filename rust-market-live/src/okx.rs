@@ -41,20 +41,20 @@ struct TradeRow {
     px: String, sz: String, side: String, ts: String,
 }
 
-fn digits(s: &str) -> Result<u64> {
+pub(super) fn digits(s: &str) -> Result<u64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return Err("invalid integer string".into());
     }
     Ok(s.parse()?)
 }
 
-fn positive(s: &str) -> Result<Fixed> {
+pub(super) fn positive(s: &str) -> Result<Fixed> {
     let n = Fixed::parse(s).map_err(|_| "invalid OKX decimal")?;
     if n.units() == 0 { return Err("nonpositive OKX decimal".into()); }
     Ok(n)
 }
 
-fn ts(s: &str, now: u64) -> Result<()> {
+pub(super) fn ts(s: &str, now: u64) -> Result<()> {
     let t = digits(s)?;
     if t > now.saturating_add(5000) || now.saturating_sub(t) > 30000 {
         return Err("OKX timestamp out of range".into());
@@ -62,7 +62,7 @@ fn ts(s: &str, now: u64) -> Result<()> {
     Ok(())
 }
 
-fn side(levels: &[[String;4]], bids: bool) -> Result<Fixed> {
+pub(super) fn side(levels: &[[String;4]], bids: bool) -> Result<Fixed> {
     if levels.is_empty() || levels.len() > 5 { return Err("invalid books5 depth".into()); }
     let mut prev = None;
     let mut best = None;

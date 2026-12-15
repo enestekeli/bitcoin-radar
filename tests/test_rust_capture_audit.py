@@ -154,6 +154,27 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_okx_swap_counters_and_market_separation(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="okx",market="usdt_perpetual",symbol="BTC-USDT-SWAP",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"arg":{"channel":"books5","instId":"BTC-USDT-SWAP"},"data":[{}]})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"arg":{"channel":"mark-price","instId":"BTC-USDT-SWAP"},"data":[{"instId":"BTC-USDT-SWAP"}]})
+        rows[4]["raw"]=json.dumps({"arg":{"channel":"trades","instId":"BTC-USDT-SWAP"},"data":[{"instId":"BTC-USDT-SWAP"}]})
+        extra=[]
+        for channel,symbol in [("funding-rate","BTC-USDT-SWAP"),("open-interest","BTC-USDT-SWAP"),("index-tickers","BTC-USDT")]:
+            extra.append(dict(rows[4],raw=json.dumps({"arg":{"channel":channel,"instId":symbol},"data":[{"instId":symbol}]})))
+        rows[5:5]=extra
+        for i,r in enumerate(rows):
+            r.update(seq=i,receipt_mono_ns=i,receipt_wall_ms=1000+i)
+        rows[-1]["raw"]=json.dumps(dict(depth=1,trade=1,old=0,sessions=1,interruptions=0,mark=1,liquidation=0,oi=1,oi_errors=0,funding=1,index=1))
+        r=self.run_audit(rows)
+        self.assertTrue(r["accepted_market_present"])
+        self.assertEqual(r["record_counts"]["raw_funding"],1)
+        rows[2]["raw"]=rows[2]["raw"].replace("BTC-USDT-SWAP","BTC-USDT")
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()
