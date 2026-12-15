@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -99,7 +99,7 @@ def audit(path):
                 # Raw text can be malformed at source. Keep it as evidence but
                 # count it explicitly; structural completion is not quality.
                 if kind == "snapshot":
-                    require(meta["venue"] == "binance" and not snapshot, "unexpected or multiple snapshots in session")
+                    require(meta["venue"] == "binance" and meta["market"] == "spot" and not snapshot, "unexpected or multiple snapshots in session")
                     snapshot = True
                 try:
                     if meta["venue"] == "okx" and raw == "pong":
@@ -111,6 +111,21 @@ def audit(path):
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["market"] == "usdt_perpetual":
+                        stream, data = payload.get("stream"), payload.get("data")
+                        require(type(data) is dict and ("st" not in data or type(data["st"]) is int and data["st"] == 1), "wrong futures market")
+                        if stream == "btcusdt@markPrice@1s" and data.get("e") == "markPriceUpdate":
+                            require(data.get("s") == "BTCUSDT", "wrong mark symbol")
+                            counts["raw_mark"] += 1
+                        elif stream == "btcusdt@aggTrade" and data.get("e") == "aggTrade":
+                            require(data.get("s") == "BTCUSDT" and integer(data.get("a")), "invalid futures trade")
+                            counts["raw_trade"] += 1
+                        elif stream == "btcusdt@forceOrder" and data.get("e") == "forceOrder":
+                            order = data.get("o")
+                            require(type(order) is dict and order.get("s") == "BTCUSDT", "invalid liquidation symbol")
+                            counts["raw_liquidation"] += 1
+                        else:
+                            raise AuditError("unknown futures stream")
                     elif meta["venue"] == "kraken":
                         channel = payload.get("channel")
                         if payload.get("method") == "subscribe" or channel in ("heartbeat", "status"):
@@ -184,13 +199,18 @@ def audit(path):
             elif kind == "run_end":
                 require(not active and sid == 0, "run ended with active session")
                 summary = parse(raw)
-                require(type(summary) is dict and set(summary) == {"depth", "trade", "old", "sessions", "interruptions"}
+                expected = {"depth", "trade", "old", "sessions", "interruptions"}
+                if meta["market"] == "usdt_perpetual":
+                    expected |= {"mark", "liquidation"}
+                require(type(summary) is dict and set(summary) == expected
                         and all(integer(x) for x in summary.values()), "invalid summary")
                 require(summary["sessions"] == session and summary["interruptions"] == counts["session_error"],
                         "session summary mismatch")
                 require(summary["depth"] <= counts["raw_depth"] and summary["trade"] <= counts["raw_trade"]
                         and summary["depth"] + summary["trade"] + summary["old"] <= counts["raw_depth"] + counts["raw_trade"],
                         "accepted counters exceed archived input")
+                if meta["market"] == "usdt_perpetual":
+                    require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] and summary["depth"] == 0, "futures counters exceed archived input")
                 final = summary
             else:
                 raise AuditError("unknown record kind")
@@ -198,7 +218,7 @@ def audit(path):
     return {"sha256": sha.hexdigest(), "bytes": total_bytes, "records": seq,
             "format": 2, "metadata": meta, "record_counts": dict(counts), "collector_summary": final,
             "wall_clock_backsteps": wall_backsteps, "observed_seconds": (last_mono-start_mono)/1e9,
-            "structural_complete": True, "accepted_market_present": final["depth"] > 0 and final["trade"] > 0,
+            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 if meta["market"] == "usdt_perpetual" else final["depth"] > 0) and final["trade"] > 0,
             "scope": "structural audit only; no independent accepted-event replay, exchange completeness or latency proof"}
 
 

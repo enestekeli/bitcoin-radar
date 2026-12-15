@@ -116,6 +116,21 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_futures_mark_not_depth_and_liquidation_optional(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="binance",market="usdt_perpetual",symbol="BTCUSDT",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"stream":"btcusdt@markPrice@1s","data":{"e":"markPriceUpdate","s":"BTCUSDT","st":1}})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"stream":"btcusdt@forceOrder","data":{"e":"forceOrder","o":{"s":"BTCUSDT"}}})
+        rows[4]["raw"]=json.dumps({"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","s":"BTCUSDT","a":1}})
+        rows[-1]["raw"]=json.dumps(dict(depth=0,trade=1,old=0,sessions=1,interruptions=0,mark=1,liquidation=1))
+        r=self.run_audit(rows)
+        self.assertTrue(r["accepted_market_present"])
+        self.assertEqual(r["record_counts"]["raw_mark"],1)
+        rows[2]["raw"]=rows[2]["raw"].replace('"st": 1','"st": 2')
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()
