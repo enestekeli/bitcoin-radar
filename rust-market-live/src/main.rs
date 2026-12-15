@@ -20,6 +20,7 @@ mod live_quality;
 mod rotation;
 mod health;
 mod stress;
+mod clock_probe;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -301,6 +302,12 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--clock-probe" {
+        let output=args.next().ok_or("missing new clock report")?;
+        let rounds=args.next().map(|s|s.parse::<u64>()).transpose()?.unwrap_or(5);
+        if args.next().is_some()||!(3..=30).contains(&rounds){return Err("clock rounds must be 3..30".into());}
+        return clock_probe::run(Path::new(&output),rounds).await;
+    }
     if path == "--stress" || path == "--pipeline-bench" {
         let n=args.next().ok_or("missing event count")?.parse::<u64>()?;
         let output=args.next().ok_or("missing new benchmark output")?;
