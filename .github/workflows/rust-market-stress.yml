@@ -1,0 +1,43 @@
+name: Rust market stress
+on:
+  push:
+    paths:
+      - 'rust-market-live/**'
+      - 'rust-market-core/**'
+      - '.github/workflows/rust-market-stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        events: [10000000, 100000000]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo +stable generate-lockfile --manifest-path rust-market-live/Cargo.toml
+      - run: cargo +stable build --locked --release --manifest-path rust-market-live/Cargo.toml
+      - run: rust-market-live/target/release/radar-market-live --stress ${{ matrix.events }} stress.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-${{ matrix.events }}
+          path: stress.json
+  disk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo +stable generate-lockfile --manifest-path rust-market-live/Cargo.toml
+      - run: cargo +stable build --locked --release --manifest-path rust-market-live/Cargo.toml
+      - run: rust-market-live/target/release/radar-market-live --pipeline-bench 10000 disk-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-benchmark
+          path: disk-bench/benchmark.json

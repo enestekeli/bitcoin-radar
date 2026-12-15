@@ -10,17 +10,31 @@ const LINE_LIMIT:usize=32*1024*1024;
 struct Item{line:String,offered:Instant}
 pub(super) struct Stats{
     offered:AtomicU64,queued:AtomicU64,skipped:AtomicU64,processed:AtomicU64,
-    pending:AtomicUsize,peak:AtomicUsize,disabled:AtomicBool,wait:Histogram,work:Histogram,
+    pending:AtomicUsize,peak:AtomicUsize,disabled:AtomicBool,wait:Histogram,work:Histogram,e2e:Histogram,
+    last_book:AtomicU64,last_trade:AtomicU64,last_mark:AtomicU64,last_chain:AtomicU64,last_catalog:AtomicU64,
+    rejects:AtomicU64,diagnostics:AtomicU64,source_errors:AtomicU64,interruptions:AtomicU64,
 }
 impl Stats{
     fn new()->Self{Self{offered:0.into(),queued:0.into(),skipped:0.into(),processed:0.into(),
-        pending:0.into(),peak:0.into(),disabled:false.into(),wait:Histogram::new(),work:Histogram::new()}}
-    fn report(&self)->Value{
+        pending:0.into(),peak:0.into(),disabled:false.into(),wait:Histogram::new(),work:Histogram::new(),e2e:Histogram::new(),
+        last_book:0.into(),last_trade:0.into(),last_mark:0.into(),last_chain:0.into(),last_catalog:0.into(),
+        rejects:0.into(),diagnostics:0.into(),source_errors:0.into(),interruptions:0.into()}}
+    pub(super) fn report(&self)->Value{
         let get=|a:&AtomicU64|a.load(Ordering::Acquire);
         json!({"offered":get(&self.offered),"queued":get(&self.queued),"skipped":get(&self.skipped),
             "processed":get(&self.processed),"remaining_bytes":self.pending.load(Ordering::Acquire),
             "peak_reserved_bytes":self.peak.load(Ordering::Acquire),"queue_disabled":self.disabled.load(Ordering::Acquire),
-            "queue_wait":self.wait.report(),"processing_and_buffer_write":self.work.report()})
+            "queue_wait":self.wait.report(),"processing_and_buffer_write":self.work.report(),"receipt_to_normalized_buffered":self.e2e.report()})
+    }
+    pub(super) fn health(&self,now:u64)->Value{
+        let get=|a:&AtomicU64|a.load(Ordering::Acquire);
+        let age=|a:&AtomicU64|get(a).checked_sub(1).map(|v|now.saturating_sub(v)/1_000_000);
+        json!({"book_age_ms":age(&self.last_book),"trade_age_ms":age(&self.last_trade),"mark_age_ms":age(&self.last_mark),
+            "option_chain_age_ms":age(&self.last_chain),"option_catalog_age_ms":age(&self.last_catalog),
+            "normalization_rejections":get(&self.rejects),"diagnostic_errors":get(&self.diagnostics),
+            "source_errors":get(&self.source_errors),"interruptions":get(&self.interruptions),
+            "skipped":get(&self.skipped),"disabled":self.disabled.load(Ordering::Acquire),
+            "pending_bytes":self.pending.load(Ordering::Acquire),"processed":get(&self.processed)})
     }
     pub(super) fn failure(&self,error:&str)->Value{json!({"ok":false,"complete":false,"error":error,"accounting":self.report()})}
 }
@@ -56,7 +70,7 @@ impl Worker{
         if n>LINE_LIMIT||n as u64>OUTPUT_LIMIT-self.bytes{return Err("live normalized output bound".into());}
         self.out.write_all(&line)?;self.out.write_all(b"\n")?;self.bytes+=n as u64;Ok(())
     }
-    fn handle(&mut self,line:&str)->Result<()>{
+    fn handle(&mut self,line:&str,stats:&Stats)->Result<u64>{
         let r:Value=serde_json::from_str(line)?;
         if self.ended||u(&r,"version")?!=2||u(&r,"seq")?!=self.seq{return Err("live raw sequence mismatch".into());}
         let kind=s(&r,"kind")?;let raw=s(&r,"raw")?;let sid=u(&r,"session")?;
@@ -83,7 +97,22 @@ impl Worker{
         }
         self.write(&json!({"version":1,"source":self.meta,"raw_seq":self.seq,"session":sid,
             "receipt_wall_ms":wall,"receipt_mono_ns":mono,"payload":p}))?;
-        self.seq+=1;Ok(())
+        self.seq+=1;
+        let stamp=mono.saturating_add(1);
+        match p["type"].as_str(){
+            Some("quote"|"book_snapshot"|"book_delta")=>stats.last_book.store(stamp,Ordering::Release),
+            Some("trade_batch")=>stats.last_trade.store(stamp,Ordering::Release),
+            Some("derivative_metrics") if p["mark_price"].is_string()=>stats.last_mark.store(stamp,Ordering::Release),
+            Some("option_chain")=>stats.last_chain.store(stamp,Ordering::Release),
+            Some("option_catalog")=>stats.last_catalog.store(stamp,Ordering::Release),
+            Some("source_error")=>{stats.source_errors.fetch_add(1,Ordering::Relaxed);},
+            Some("session_begin"|"session_error"|"session_end")=>{
+                for a in [&stats.last_book,&stats.last_trade,&stats.last_mark,&stats.last_chain,&stats.last_catalog]{a.store(0,Ordering::Release);}
+                if p["type"]=="session_error"{stats.interruptions.fetch_add(1,Ordering::Relaxed);}
+            },_=>{}
+        }
+        stats.rejects.store(self.rejected,Ordering::Release);stats.diagnostics.store(self.diagnostic_errors,Ordering::Release);
+        Ok(mono)
     }
     fn finish(&mut self,stats:&Stats)->Result<bool>{
         let complete=self.ended&&!stats.disabled.load(Ordering::Acquire)&&stats.skipped.load(Ordering::Acquire)==0
@@ -97,15 +126,15 @@ impl Worker{
         Ok(complete)
     }
 }
-fn worker(file:File,rx:mpsc::Receiver<Item>,stats:Arc<Stats>,name:String)->Value{
+fn worker(file:File,rx:mpsc::Receiver<Item>,stats:Arc<Stats>,name:String,origin:Option<Instant>)->Value{
     let mut w=Worker::new(file);
     let mut error=None;
     for item in rx{
         let n=item.line.len();stats.wait.add(item.offered.elapsed());
         let began=Instant::now();
         if error.is_none(){
-            match w.handle(&item.line){
-                Ok(())=>{stats.processed.fetch_add(1,Ordering::Release);}
+            match w.handle(&item.line,&stats){
+                Ok(mono)=>{stats.processed.fetch_add(1,Ordering::Release);if let Some(start)=origin{stats.e2e.add(start.elapsed().saturating_sub(std::time::Duration::from_nanos(mono)));}}
                 Err(e)=>{stats.disabled.store(true,Ordering::Release);error=Some(e.to_string());}
             }
         }
@@ -118,13 +147,15 @@ fn worker(file:File,rx:mpsc::Receiver<Item>,stats:Arc<Stats>,name:String)->Value
         "error":error,"accounting":stats.report(),"quality":w.quality.report(&w.meta,w.seq),
         "scope":"asynchronous raw-observation normalization; raw capture remains independent; not accepted-event replay or readiness"})
 }
-pub(super) fn start(path:&Path)->Result<(Sink,thread::JoinHandle<Value>,Arc<Stats>)>{
+#[cfg(test)]
+pub(super) fn start(path:&Path)->Result<(Sink,thread::JoinHandle<Value>,Arc<Stats>)>{start_with_origin(path,None)}
+pub(super) fn start_with_origin(path:&Path,origin:Option<Instant>)->Result<(Sink,thread::JoinHandle<Value>,Arc<Stats>)>{
     let name=format!("{}.normalized.jsonl",path.file_name().and_then(|x|x.to_str()).ok_or("invalid archive filename")?);
     let output=path.with_file_name(&name);
     let file=OpenOptions::new().create_new(true).write(true).open(output)?;
     let (tx,rx)=mpsc::sync_channel(QUEUE_RECORDS);
     let stats=Arc::new(Stats::new());let other=stats.clone();
-    let job=thread::spawn(move||worker(file,rx,other,name));
+    let job=thread::spawn(move||worker(file,rx,other,name,origin));
     Ok((Sink{tx,stats:stats.clone()},job,stats))
 }
 #[cfg(test)]

@@ -18,6 +18,8 @@ mod storage;
 mod telemetry;
 mod live_quality;
 mod rotation;
+mod health;
+mod stress;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -91,7 +93,7 @@ fn rows(v: &[[String; 2]]) -> Vec<(&str, &str)> {
     v.iter().map(|r| (r[0].as_str(), r[1].as_str())).collect()
 }
 
-struct Queued { line:String, enqueued:Instant }
+struct Queued { line:String, enqueued:Instant, receipt_ns:u64 }
 struct Archive {
     tx: mpsc::SyncSender<Queued>,
     telemetry: Arc<telemetry::Telemetry>,
@@ -102,9 +104,9 @@ struct Archive {
 impl Archive {
     #[cfg(test)]
     fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
-        Self::open_inner(path,None)
+        Self::open_inner(path,None,None)
     }
-    fn open_inner(path: &Path,quality:Option<live_quality::Sink>) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
+    fn open_inner(path: &Path,quality:Option<live_quality::Sink>,origin:Option<Instant>) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
         let file = OpenOptions::new().create_new(true).write(true).open(path)?;
         // Queue count and per-record size are bounded; never wait for disk.
         let (tx, rx) = mpsc::sync_channel::<Queued>(64);
@@ -130,6 +132,7 @@ impl Archive {
                             let began=Instant::now();
                             out.write_all(line.as_bytes())?;out.write_all(b"\n")?;
                             stats.buffer_write.add(began.elapsed());
+                            if let Some(start)=origin{stats.receipt_to_raw.add(start.elapsed().saturating_sub(Duration::from_nanos(item.receipt_ns)));}
                             written+=size;records+=1;
                             stats.written.store(records,Ordering::Release);
                             stats.written_bytes.store(written,Ordering::Release);
@@ -173,7 +176,7 @@ impl Archive {
             n.checked_add(len).filter(|&x| x <= QUEUE_BYTES))
             .map_err(|_| "archive queue byte limit reached")?;
         self.telemetry.peak_bytes.fetch_max((previous+len) as u64,Ordering::Relaxed);
-        if self.tx.try_send(Queued{line,enqueued:Instant::now()}).is_err() {
+        if self.tx.try_send(Queued{line,enqueued:Instant::now(),receipt_ns:mono}).is_err() {
             self.queued_bytes.fetch_sub(len,Ordering::AcqRel);
             return Err("archive queue full or disconnected".into());
         }
@@ -298,6 +301,13 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--stress" || path == "--pipeline-bench" {
+        let n=args.next().ok_or("missing event count")?.parse::<u64>()?;
+        let output=args.next().ok_or("missing new benchmark output")?;
+        if args.next().is_some(){return Err("unexpected benchmark argument".into());}
+        return if path=="--stress"{stress::run(n,Path::new(&output))}
+            else{stress::pipeline(n,Path::new(&output))};
+    }
     if path == "--rotate" {
         let root=args.next().ok_or("missing new rotation root")?;
         let seconds=args.next().ok_or("missing segment seconds")?.parse::<u64>()?;
@@ -398,13 +408,14 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", "deribit-options" => "deribit", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     if path.exists(){return Err("raw archive already exists".into());}
-    let (quality_sink,quality_job,quality_stats)=live_quality::start(path)?;
-    let (archive, writer) = Archive::open_inner(path,Some(quality_sink))?;
+    let (quality_sink,quality_job,quality_stats)=live_quality::start_with_origin(path,Some(start))?;
+    let (archive, writer) = Archive::open_inner(path,Some(quality_sink),Some(start))?;
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
     let mut last_session_error=None::<String>;
     let stats=archive.telemetry.clone();
     let queued=archive.queued_bytes.clone();
+    let health_monitor=health::start(path,start,stats.clone(),queued.clone(),quality_stats.clone(),options,futures);
     let started_mono_ns = mono_ns(start);
     let result: Result<serde_json::Value> = async {
         archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":source,"market":market,"symbol":symbol,"requested_seconds":seconds}).to_string())?;
@@ -478,11 +489,13 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     let complete=result.is_ok()&&writer_error.is_none()&&stats.balanced()&&queued.load(Ordering::Acquire)==0;
     let samples=if options {counts.option_catalog>0&&counts.option_chain>0&&counts.option_rows>0}
         else{counts.depth>0&&counts.trade>0&&(!futures||counts.mark>0)};
+    let health_report=tokio::task::spawn_blocking(move||health::finish(health_monitor)).await.unwrap_or_else(|e|json!({"ok":false,"error":e.to_string()}));
+    let health_ok=health_report["ok"].as_bool()==Some(true);
     let quality_ok=quality_report["ok"].as_bool()==Some(true);
-    let ok=complete&&samples&&quality_ok;
+    let ok=complete&&samples&&quality_ok&&health_ok;
     Ok(json!({"mode":venue,"ok":ok,"bytes":stats.written_bytes.load(Ordering::Acquire),
         "archive_complete":complete,"accepted_samples_present":samples,
-        "live_quality_ok":quality_ok,"live_quality":quality_report,
+        "live_quality_ok":quality_ok,"live_quality":quality_report,"health_monitor":health_report,
         "collector_error":collector_error,"writer_error":writer_error,"last_session_error":last_session_error,
         "started_mono_ns":started_mono_ns,"finished_mono_ns":mono_ns(start),"summary":result.ok(),
         "telemetry":stats.report(queued.load(Ordering::Acquire)),

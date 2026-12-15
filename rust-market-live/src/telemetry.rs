@@ -23,13 +23,13 @@ pub(super) struct Telemetry{
     pub(super) attempted:AtomicU64,pub(super) enqueued:AtomicU64,pub(super) rejected:AtomicU64,
     pub(super) written:AtomicU64,pub(super) written_bytes:AtomicU64,pub(super) synced:AtomicU64,
     pub(super) writer_errors:AtomicU64,pub(super) peak_bytes:AtomicU64,
-    pub(super) queue_wait:Histogram,pub(super) buffer_write:Histogram,pub(super) sync:Histogram,
+    pub(super) receipt_to_raw:Histogram,pub(super) queue_wait:Histogram,pub(super) buffer_write:Histogram,pub(super) sync:Histogram,
     handler:Histogram,enqueue:Histogram,
 }
 impl Telemetry{
     pub(super) fn new()->Self{Self{
         attempted:0.into(),enqueued:0.into(),rejected:0.into(),written:0.into(),written_bytes:0.into(),synced:0.into(),
-        writer_errors:0.into(),peak_bytes:0.into(),queue_wait:Histogram::new(),buffer_write:Histogram::new(),
+        writer_errors:0.into(),peak_bytes:0.into(),receipt_to_raw:Histogram::new(),queue_wait:Histogram::new(),buffer_write:Histogram::new(),
         sync:Histogram::new(),handler:Histogram::new(),enqueue:Histogram::new(),
     }}
     pub(super) fn attempt(&self)->Attempt<'_>{Attempt{t:self,began:Instant::now(),success:false}}
@@ -46,7 +46,7 @@ impl Telemetry{
             "peak_reserved_queue_bytes":get(&self.peak_bytes),"remaining_reserved_queue_bytes":remaining,
             "local_archive_accounting_balanced":self.balanced()&&remaining==0,
             "websocket_text_handler":self.handler.report(),"archive_record_call":self.enqueue.report(),
-            "archive_queue_wait":self.queue_wait.report(),"archive_buffer_write":self.buffer_write.report(),"flush_and_sync":self.sync.report(),
+            "receipt_to_raw_buffered":self.receipt_to_raw.report(),"archive_queue_wait":self.queue_wait.report(),"archive_buffer_write":self.buffer_write.report(),"flush_and_sync":self.sync.report(),
             "scope":"handler includes validation and synchronous work, including failed/control messages; no network time, REST request or buffered depth replay latency; write is not durability until sync"})
     }
 }
