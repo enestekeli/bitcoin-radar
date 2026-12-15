@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 pub mod quality;
+pub mod flow;
 
 pub const SCALE: u64 = 100_000_000;
 
