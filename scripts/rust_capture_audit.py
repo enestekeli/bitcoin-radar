@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) == ("binance", "spot", "BTCUSDT")
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -99,15 +99,29 @@ def audit(path):
                 # Raw text can be malformed at source. Keep it as evidence but
                 # count it explicitly; structural completion is not quality.
                 if kind == "snapshot":
-                    require(not snapshot, "multiple snapshots in session")
+                    require(meta["venue"] == "binance" and not snapshot, "unexpected or multiple snapshots in session")
                     snapshot = True
                 try:
+                    if meta["venue"] == "okx" and raw == "pong":
+                        counts["raw_control"] += 1
+                        continue
                     payload = parse(raw)
                     require(type(payload) is dict, "payload not object")
                     if kind == "snapshot":
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["venue"] == "okx":
+                        arg = payload.get("arg")
+                        require(type(arg) is dict and arg.get("instId") == "BTC-USDT", "invalid OKX instrument")
+                        channel = arg.get("channel")
+                        require(channel in ("books5", "trades"), "unknown OKX channel")
+                        if payload.get("event") == "subscribe":
+                            counts["raw_control"] += 1
+                        else:
+                            data = payload.get("data")
+                            require(type(data) is list and bool(data), "invalid OKX data")
+                            counts["raw_depth" if channel == "books5" else "raw_trade"] += 1
                     else:
                         data = payload.get("data")
                         require(type(data) is dict and data.get("s") == "BTCUSDT", "invalid instrument")

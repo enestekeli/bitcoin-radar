@@ -65,6 +65,18 @@ class RustCaptureAuditTests(unittest.TestCase):
         self.assertEqual(r["collector_summary"]["interruptions"],1)
         self.assertFalse(r["accepted_market_present"])
 
+    def test_okx_frame_counts(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="okx",market="spot",symbol="BTC-USDT",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"arg":{"channel":"books5","instId":"BTC-USDT"},"data":[{}]})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]="pong"
+        rows[4]["raw"]=json.dumps({"arg":{"channel":"trades","instId":"BTC-USDT"},"data":[{},{}]})
+        r=self.run_audit(rows)
+        self.assertEqual(r["record_counts"]["raw_control"],1)
+        self.assertEqual(r["record_counts"]["raw_trade"],1)
+        self.assertTrue(r["accepted_market_present"])
+
 
 if __name__ == "__main__":
     unittest.main()

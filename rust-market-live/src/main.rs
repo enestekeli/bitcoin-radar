@@ -1,5 +1,6 @@
 //! Opt-in bounded public Binance spot capture. No keys, orders or Python integration.
 #![forbid(unsafe_code)]
+mod okx;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -147,7 +148,7 @@ fn apply_depth(book: &mut TimedBook, event: Event, mono: u64, counts: &mut Count
     } else { Err("not depth".into()) }
 }
 
-async fn session(client: &reqwest::Client, archive: &Archive, start: Instant,
+async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Instant,
     session_id: u64, counts: &mut Counts) -> Result<()> {
     let (mut ws, _) = timeout(Duration::from_secs(10), connect_async(WS)).await??;
     let mut request = Box::pin(timeout(Duration::from_secs(15), snapshot(client)));
@@ -232,8 +233,10 @@ async fn session(client: &reqwest::Client, archive: &Archive, start: Instant,
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
+    let venue = args.next().unwrap_or_else(|| "binance".into());
+    let symbol = match venue.as_str() { "binance" => "BTCUSDT", "okx" => "BTC-USDT", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
@@ -241,7 +244,7 @@ async fn main() -> Result<()> {
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
     let result: Result<()> = async {
-        archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":"binance","market":"spot","symbol":"BTCUSDT","requested_seconds":seconds}).to_string())?;
+        archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":venue.as_str(),"market":"spot","symbol":symbol,"requested_seconds":seconds}).to_string())?;
         while start.elapsed() < duration {
             counts.sessions += 1;
             let id = counts.sessions;
@@ -249,7 +252,12 @@ async fn main() -> Result<()> {
             let remaining = duration.saturating_sub(start.elapsed());
             // Periodic resnapshot via new session; never carry state across sessions.
             let limit = remaining.min(Duration::from_secs(1800));
-            match timeout(limit,session(&client,&archive,start,id,&mut counts)).await {
+            let outcome = if venue == "okx" {
+                timeout(limit,okx::session(&archive,start,id,&mut counts)).await
+            } else {
+                timeout(limit,binance_session(&client,&archive,start,id,&mut counts)).await
+            };
+            match outcome {
                 Ok(Ok(())) => return Err("unexpected session completion".into()),
                 Ok(Err(err)) => {
                     counts.interruptions += 1;
