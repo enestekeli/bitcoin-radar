@@ -72,7 +72,13 @@ MIGRATED = {
     "auto_paper": "simulation.auto_paper",
     "research": "orchestration.research",
     "news_reaction": "orchestration.news_reaction",
-    "gate_contrast": "research.gate_contrast"
+    "gate_contrast": "research.gate_contrast",
+    "prospective_review": "research.prospective_review",
+    "prospective_coverage": "research.prospective_coverage",
+    "prospective_resolver": "research.prospective_resolver",
+    "prospective_v2": "research.prospective_v2",
+    "research_mode": "research.mode",
+    "app": "application.server"
 }
 ALLOWED = {
     "analysis": {"analysis"},
@@ -85,7 +91,8 @@ ALLOWED = {
     "providers": {"providers", "data", "analysis", "storage", "infra", "orchestration"},
     "infra": {"infra"},
     "storage": {"storage", "orchestration", "research", "execution", "infra", "providers"},
-    "research": {"research", "data", "analysis", "storage", "execution", "orchestration"},
+    "research": {"research", "data", "analysis", "storage", "execution", "orchestration", "infra", "simulation"},
+    "application": {"application", "orchestration", "providers", "simulation", "storage", "infra", "research"},
 }
 
 
@@ -179,6 +186,32 @@ class ArchitectureTests(unittest.TestCase):
         self.assertIs(AutoPaper, NewAutoPaper)
         with patch("research.historical") as mocked:
             self.assertIs(canonical.historical, mocked)
+
+    def test_frozen_protocol_resources_match_checkout(self):
+        import hashlib
+        import tempfile
+        from bitcoin_radar.research.protocol_resources import read_protocol
+        from prospective_review import protocol as v1
+        from prospective_v2 import protocol as v2
+        with tempfile.TemporaryDirectory() as d:
+            for name, reader in (("prospective-v1.json",v1),("prospective-v2.json",v2)):
+                original=(ROOT/"research"/name).read_bytes()
+                bundled=(ROOT/"bitcoin_radar"/"research"/"protocols"/name).read_bytes()
+                self.assertEqual(original,bundled)
+                self.assertEqual(read_protocol(d,name),original)
+                self.assertEqual(reader()[1],hashlib.sha256(original).hexdigest())
+            pathlib.Path(d,"pyproject.toml").touch()
+            with self.assertRaises(FileNotFoundError):
+                read_protocol(d,"prospective-v2.json")
+
+    def test_app_alias_and_checkout_root(self):
+        import app
+        from bitcoin_radar.application import server
+        from unittest.mock import patch
+        self.assertIs(app,server)
+        self.assertEqual(server.ROOT.resolve(),ROOT)
+        with patch("app.PAPER") as ledger:
+            self.assertIs(server.PAPER,ledger)
 
     def test_package_has_no_legacy_or_reverse_layer_imports(self):
         for p in (ROOT/"bitcoin_radar").rglob("*.py"):

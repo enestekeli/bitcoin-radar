@@ -17,6 +17,7 @@ class AppStartupTests(unittest.TestCase):
             root=Path(d)
             entry=root/"app.py"
             shutil.copyfile(ROOT/"app.py",entry)
+            shutil.copyfile(ROOT/"index.html",root/"index.html")
             stack.enter_context(patch.dict(os.environ,{"BITCOIN_RADAR_RESEARCH_SHADOW":"1","BITCOIN_RADAR_AUTO_PAPER":"1","BITCOIN_RADAR_TELEGRAM":"0","BITCOIN_RADAR_RECORD_MICRO":"0","BITCOIN_RADAR_MICRO_SHADOW":"0"}))
             for name in ("news.NewsCollector","memes.MemeRadar","paper.PaperLedger",
                          "analysis_history.AnalysisHistory","watchlist.Watchlist",
@@ -57,7 +58,7 @@ class AppStartupTests(unittest.TestCase):
                 threads.extend(workers)
             server.serve_forever.side_effect=serve
             factory=stack.enter_context(patch("http.server.ThreadingHTTPServer",return_value=server))
-            state=runpy.run_path(str(entry),run_name="__main__")
+            state=runpy.run_path(str(entry),run_name="__main__")["_state"]
             self.assertFalse(state["AUTO"].enabled)
             self.assertTrue((root/"opportunities.sqlite3").is_file())
             self.assertTrue(threads)

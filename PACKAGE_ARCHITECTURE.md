@@ -161,3 +161,27 @@ migration. No claim that the whole application is installable yet.
 - `research` → `bitcoin_radar.orchestration.research`
 - `news_reaction` → `bitcoin_radar.orchestration.news_reaction`
 - `gate_contrast` → `bitcoin_radar.research.gate_contrast`
+
+## Stage E — HTTP application and prospective audit
+
+Moves six existing modules; total 70 migrated implementations across
+12 layers, plus a protocol resource loader. The local HTTP server
+and its startup/shutdown sequence now live in application.server.
+The legacy app.py launcher executes a fresh application namespace
+with its own directory as data root, preserving the original executable
+semantics. Importing app aliases the canonical module for existing
+HTTP tests and monkey patches. The bind address, port, endpoint
+handlers, JSON request guards and research-mode gate are unchanged.
+A missing index.html blocks startup before any workers start.
+The installed wheel is still not a standalone application launcher:
+it does not bundle the UI or application data directory.
+
+Prospective v1/v2 original JSON files remain in research/ with
+unchanged bytes. The wheel includes byte-identical resource copies.
+Checkout reads use the original files and fail closed when missing;
+wheel reads use packaged resources. Tests compare bytes and hashes.
+Neither observation windows nor signal, maturity, or promotion rules
+are changed. Existing startup test still checks real resolver lifecycle
+and prospective recording with unrelated external workers mocked.
+Wheel version 0.5.0. Remaining path-sensitive experiment CLIs are
+outside this stage. No live provider validation is implied.

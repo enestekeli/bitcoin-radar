@@ -1,0 +1,28 @@
+{
+  "protocol": "prospective-shadow-v2",
+  "observation_start_utc": "2026-12-14T00:00:00Z",
+  "observation_end_utc": "2027-03-14T00:00:00Z",
+  "collector_mode": "auto",
+  "eligible_intervals": [
+    "1m",
+    "3m",
+    "5m",
+    "15m",
+    "30m",
+    "1h"
+  ],
+  "symbol": "BTCUSDT",
+  "deduplication": "first exact selected closed candle per interval; including abstention",
+  "minimum_unique_candidates": 100,
+  "minimum_resolution_fraction": 0.9,
+  "forward_horizon": "three full bars after observation containing bar",
+  "allowed_strategies": [
+    "trend",
+    "mean_reversion",
+    "breakout"
+  ],
+  "mode": "descriptive_only",
+  "promotion_authorized": false,
+  "account_gates": "not_evaluated",
+  "scope": "Fresh prospective auto-selected market-gate audit; no retrospective import, no fills, no PnL or causal gate attribution."
+}
