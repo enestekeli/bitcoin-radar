@@ -17,6 +17,7 @@ mod fx;
 mod storage;
 mod telemetry;
 mod live_quality;
+mod rotation;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -297,6 +298,27 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--rotate" {
+        let root=args.next().ok_or("missing new rotation root")?;
+        let seconds=args.next().ok_or("missing segment seconds")?.parse::<u64>()?;
+        let segments=args.next().ok_or("missing segment count")?.parse::<u64>()?;
+        let selection=args.next().unwrap_or_else(||"all".into());
+        let budget=args.next().map(|s|s.parse::<u64>()).transpose()?.unwrap_or(64);
+        if args.next().is_some(){return Err("unexpected rotation argument".into());}
+        return rotation::create(Path::new(&root),seconds,segments,&selection,budget).await;
+    }
+    if path == "--resume" {
+        let root=args.next().ok_or("missing rotation root")?;
+        let segments=args.next().ok_or("missing additional segment count")?.parse::<u64>()?;
+        if args.next().is_some(){return Err("unexpected resume argument".into());}
+        return rotation::resume(Path::new(&root),segments).await;
+    }
+    if path == "--recover-raw" {
+        let input=args.next().ok_or("missing stopped raw archive")?;
+        let output=args.next().ok_or("missing new recovery directory")?;
+        if args.next().is_some(){return Err("unexpected recovery argument".into());}
+        return rotation::recover(Path::new(&input),Path::new(&output));
+    }
     if path == "--pack-raw" || path == "--unpack-raw" || path == "--verify-packed" {
         let input=args.next().ok_or("missing storage input")?;
         if path == "--verify-packed" {

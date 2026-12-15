@@ -6,7 +6,7 @@ use tokio::task::JoinHandle;
 const MODES:[&str;10]=["binance","okx","bybit","coinbase","kraken","binance-futures","okx-futures","bybit-futures","hyperliquid","deribit-options"];
 type Worker=(String,JoinHandle<Result<Value>>);
 
-fn modes(selection:&str)->Result<Vec<&'static str>>{
+pub(super) fn modes(selection:&str)->Result<Vec<&'static str>>{
     if selection=="all"{return Ok(MODES.to_vec());}
     let mut seen=HashSet::new();let mut out=Vec::new();
     for name in selection.split(','){

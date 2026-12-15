@@ -14,11 +14,11 @@ const SCHEMA:&str="message raw_archive { REQUIRED INT64 seq; REQUIRED INT64 sess
 fn u(v:&Value,k:&str)->Result<u64>{v.get(k).and_then(Value::as_u64).ok_or_else(||format!("invalid archive {k}").into())}
 fn s<'a>(v:&'a Value,k:&str)->Result<&'a str>{v.get(k).and_then(Value::as_str).ok_or_else(||format!("invalid archive {k}").into())}
 #[derive(Debug)]
-struct Row{ints:[i64;4],kind:String,line:Vec<u8>}
-#[derive(Default)]
-struct State{seq:u64,sid:u64,active:bool,ended:bool,mono:u64,bytes:u64,source:Value}
+pub(super) struct Row{ints:[i64;4],kind:String,line:Vec<u8>}
+#[derive(Default,Clone)]
+pub(super) struct State{seq:u64,sid:u64,active:bool,ended:bool,mono:u64,bytes:u64,source:Value}
 impl State{
-    fn parse(&mut self,line:Vec<u8>)->Result<Row>{
+    pub(super) fn parse(&mut self,line:Vec<u8>)->Result<Row>{
         if self.ended||line.len() as u64>LINE_LIMIT||!line.ends_with(b"\n"){return Err("invalid archive line/terminal".into());}
         self.bytes=self.bytes.checked_add(line.len() as u64).ok_or("archive size overflow")?;
         if self.bytes>ARCHIVE_LIMIT{return Err("archive exceeds byte cap".into());}
@@ -47,6 +47,10 @@ impl State{
         }
         let ints=[i64::try_from(self.seq)?,i64::try_from(sid)?,i64::try_from(wall)?,i64::try_from(mono)?];
         self.seq+=1;Ok(Row{ints,kind:kind.to_owned(),line})
+    }
+    pub(super) fn prefix_report(&self)->Value{
+        json!({"valid_records":self.seq,"valid_bytes":self.bytes,"has_run_end":self.ended,
+            "open_session":if self.active{Some(self.sid)}else{None},"last_mono_ns":self.mono,"source":self.source})
     }
 }
 fn flush_group(writer:&mut SerializedFileWriter<File>,rows:&[Row])->Result<()>{
