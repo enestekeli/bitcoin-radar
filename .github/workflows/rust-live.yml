@@ -4,11 +4,15 @@ on:
     paths:
       - 'rust-market-live/**'
       - 'rust-market-core/**'
+      - 'scripts/rust_capture_audit.py'
+      - 'tests/test_rust_capture_audit.py'
       - '.github/workflows/rust-live.yml'
   pull_request:
     paths:
       - 'rust-market-live/**'
       - 'rust-market-core/**'
+      - 'scripts/rust_capture_audit.py'
+      - 'tests/test_rust_capture_audit.py'
       - '.github/workflows/rust-live.yml'
 permissions:
   contents: read
@@ -21,6 +25,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_rust_capture_audit.py -v
       - run: rustup update stable
       - run: cargo +stable generate-lockfile --manifest-path rust-market-live/Cargo.toml
       - run: cargo +stable test --locked --manifest-path rust-market-live/Cargo.toml

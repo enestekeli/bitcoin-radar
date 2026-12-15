@@ -1,0 +1,70 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from scripts.rust_capture_audit import audit, AuditError
+
+
+class RustCaptureAuditTests(unittest.TestCase):
+    def fixture(self):
+        raw = [
+            ("run_begin", 0, {"venue":"binance","market":"spot","symbol":"BTCUSDT","requested_seconds":60}),
+            ("session_begin", 1, ""),
+            ("event", 1, {"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","s":"BTCUSDT","U":2,"u":2}}),
+            ("snapshot", 1, {"lastUpdateId":1,"bids":[],"asks":[]}),
+            ("event", 1, {"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","s":"BTCUSDT","a":1}}),
+            ("session_end", 1, "time limit"),
+            ("run_end", 0, {"depth":1,"trade":1,"old":0,"sessions":1,"interruptions":0}),
+        ]
+        return [dict(version=2,seq=i,kind=k,session=s,receipt_wall_ms=1000+i,
+                     receipt_mono_ns=i,raw=r if isinstance(r,str) else json.dumps(r))
+                for i,(k,s,r) in enumerate(raw)]
+
+    def run_audit(self, rows, newline=True):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"capture.jsonl"
+            data = "\n".join(map(json.dumps,rows)) + ("\n" if newline else "")
+            path.write_bytes(data.encode())
+            return audit(path)
+
+    def test_complete_and_hash(self):
+        r=self.run_audit(self.fixture())
+        self.assertTrue(r["structural_complete"])
+        self.assertTrue(r["accepted_market_present"])
+        self.assertEqual(r["records"],7)
+        self.assertEqual(len(r["sha256"]),64)
+
+    def test_missing_or_truncated_terminal(self):
+        with self.assertRaises(AuditError):
+            self.run_audit(self.fixture()[:-1])
+        with self.assertRaises(AuditError):
+            self.run_audit(self.fixture(),False)
+
+    def test_sequence_and_clock(self):
+        rows=self.fixture();rows[3]["seq"]=9
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+        rows=self.fixture();rows[3]["receipt_mono_ns"]=0
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
+    def test_wrong_session_and_summary(self):
+        rows=self.fixture();rows[3]["session"]=2
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+        rows=self.fixture();summary=json.loads(rows[-1]["raw"]);summary["trade"]=9;rows[-1]["raw"]=json.dumps(summary)
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
+    def test_bad_payload_count_and_interrupted_session(self):
+        rows=self.fixture();rows[4]["raw"]="not JSON"
+        rows[5]["kind"]="session_error";rows[5]["raw"]="interrupted"
+        rows[-1]["raw"]=json.dumps(dict(depth=1,trade=0,old=0,sessions=1,interruptions=1))
+        r=self.run_audit(rows)
+        self.assertEqual(r["record_counts"]["malformed_payload"],1)
+        self.assertEqual(r["collector_summary"]["interruptions"],1)
+        self.assertFalse(r["accepted_market_present"])
+
+
+if __name__ == "__main__":
+    unittest.main()

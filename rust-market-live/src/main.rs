@@ -4,7 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs::OpenOptions, io::{BufWriter, Write}, path::Path, sync::{mpsc, Arc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs::OpenOptions, io::{BufWriter, Write}, path::Path, sync::{mpsc, Arc, atomic::{AtomicBool, AtomicU64, Ordering}}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -75,6 +75,7 @@ fn rows(v: &[[String; 2]]) -> Vec<(&str, &str)> {
 struct Archive {
     tx: mpsc::SyncSender<String>,
     failed: Arc<AtomicBool>,
+    next_seq: AtomicU64,
 }
 impl Archive {
     fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
@@ -103,16 +104,19 @@ impl Archive {
             if result.is_err() { flag.store(true, Ordering::Release); }
             result
         });
-        Ok((Self { tx, failed }, writer))
+        Ok((Self { tx, failed, next_seq: AtomicU64::new(0) }, writer))
     }
 
     fn record(&self, kind: &str, session: u64, wall: u64, mono: u64, raw: &str) -> Result<()> {
         if self.failed.load(Ordering::Acquire) { return Err("archive writer failed".into()); }
-        let line = serde_json::to_string(&json!({"kind":kind,"session":session,
+        // Single collector producer; sequence only advances after successful enqueue.
+        let seq = self.next_seq.load(Ordering::Relaxed);
+        let line = serde_json::to_string(&json!({"version":2,"seq":seq,"kind":kind,"session":session,
             "receipt_wall_ms":wall,"receipt_mono_ns":mono,"raw":raw}))?;
         // Escaping can expand the original payload. Cap serialized records too.
         if line.len() > 8 * 1024 * 1024 { return Err("archive record too large".into()); }
         self.tx.try_send(line).map_err(|_| "archive queue full or disconnected")?;
+        self.next_seq.store(seq + 1, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -237,6 +241,7 @@ async fn main() -> Result<()> {
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
     let result: Result<()> = async {
+        archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":"binance","market":"spot","symbol":"BTCUSDT","requested_seconds":seconds}).to_string())?;
         while start.elapsed() < duration {
             counts.sessions += 1;
             let id = counts.sessions;
@@ -249,10 +254,9 @@ async fn main() -> Result<()> {
                 Ok(Err(err)) => {
                     counts.interruptions += 1;
                     eprintln!("session {id} interrupted: {err}");
+                    // Do not write a clean terminal marker after an archive failure.
+                    if archive.failed.load(Ordering::Acquire) || err.to_string().starts_with("archive ") { return Err(err); }
                     archive.record("session_error",id,wall_ms()?,mono_ns(start),"interrupted")?;
-                    if archive.failed.load(Ordering::Acquire) { return Err("archive failed".into()); }
-                    // A full queue must be fatal rather than continuing with missing raw frames.
-                    if err.to_string().starts_with("archive ") { return Err(err); }
                     sleep(Duration::from_secs(2).min(duration.saturating_sub(start.elapsed()))).await;
                 }
                 Err(_) => {
@@ -260,6 +264,7 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        archive.record("run_end",0,wall_ms()?,mono_ns(start),&json!({"depth":counts.depth,"trade":counts.trade,"old":counts.old,"sessions":counts.sessions,"interruptions":counts.interruptions}).to_string())?;
         Ok(())
     }.await;
     drop(archive);
@@ -309,6 +314,8 @@ mod tests {
         let line=std::fs::read_to_string(&path).unwrap();
         let value:serde_json::Value=serde_json::from_str(&line).unwrap();
         assert_eq!(value["raw"].as_str(),Some(raw));
+        assert_eq!(value["seq"].as_u64(),Some(0));
+        assert_eq!(value["version"].as_u64(),Some(2));
         assert!(Archive::open(&path).is_err());
         std::fs::remove_file(path).unwrap();
     }

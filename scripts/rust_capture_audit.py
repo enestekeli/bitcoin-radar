@@ -1,0 +1,160 @@
+"""Independent streaming structural audit of Rust v2 Binance captures.
+Exit 0 = structurally complete with accepted market events; not a data-quality
+or connectivity pass. Interrupted sessions remain visible. No input modification.
+"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+MAX_LINE = 8 * 1024 * 1024 + 1
+MAX_FILE = 512 * 1024 * 1024
+FIELDS = {"version", "seq", "kind", "session", "receipt_wall_ms", "receipt_mono_ns", "raw"}
+
+
+class AuditError(ValueError):
+    pass
+
+
+def integer(v):
+    return type(v) is int and 0 <= v <= 2**64 - 1
+
+
+def require(condition, message):
+    if not condition:
+        raise AuditError(message)
+
+
+def object_pairs(pairs):
+    d = {}
+    for k, v in pairs:
+        require(k not in d, "duplicate JSON key")
+        d[k] = v
+    return d
+
+
+def parse(text):
+    return json.loads(text, object_pairs_hook=object_pairs,
+                      parse_constant=lambda _: (_ for _ in ()).throw(AuditError("nonfinite JSON")))
+
+
+def audit(path):
+    sha = hashlib.sha256()
+    counts = Counter()
+    last_mono = None
+    last_wall = None
+    wall_backsteps = 0
+    start_mono = None
+    session = 0
+    active = False
+    snapshot = False
+    final = None
+    meta = None
+    total_bytes = 0
+    seq = 0
+    with Path(path).open("rb") as file:
+        while line := file.readline(MAX_LINE + 1):
+            total_bytes += len(line)
+            sha.update(line)
+            require(total_bytes <= MAX_FILE, "file exceeds collector limit")
+            require(len(line) <= MAX_LINE and line.endswith(b"\n"), "oversize or truncated line")
+            require(final is None, "records after run_end")
+            r = parse(line)
+            require(type(r) is dict and set(r) == FIELDS, "invalid record schema")
+            require(type(r["version"]) is int and r["version"] == 2, "unsupported format")
+            for k in ("seq", "session", "receipt_wall_ms", "receipt_mono_ns"):
+                require(integer(r[k]), f"invalid {k}")
+            require(r["seq"] == seq, "archive sequence discontinuity")
+            seq += 1
+            mono, wall = r["receipt_mono_ns"], r["receipt_wall_ms"]
+            require(last_mono is None or mono >= last_mono, "monotonic clock backstep")
+            if last_wall is not None and wall < last_wall:
+                wall_backsteps += 1
+            last_mono, last_wall = mono, wall
+            kind, raw, sid = r["kind"], r["raw"], r["session"]
+            require(type(kind) is str and type(raw) is str, "invalid kind/raw")
+            counts[kind] += 1
+            if kind == "run_begin":
+                require(seq == 1 and sid == 0, "misplaced run_begin")
+                meta = parse(raw)
+                require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
+                        and (meta["venue"], meta["market"], meta["symbol"]) == ("binance", "spot", "BTCUSDT")
+                        and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
+                        "invalid run metadata")
+                start_mono = mono
+                continue
+            require(meta is not None, "missing run_begin")
+            if kind == "session_begin":
+                require(not active and sid == session + 1 and raw == "", "invalid session begin")
+                session = sid
+                active, snapshot = True, False
+            elif kind in ("session_end", "session_error"):
+                require(active and sid == session, "invalid session terminal")
+                require(raw == ("time limit" if kind == "session_end" else "interrupted"), "invalid terminal reason")
+                active = False
+            elif kind in ("snapshot", "event"):
+                require(active and sid == session, "market record outside session")
+                # Raw text can be malformed at source. Keep it as evidence but
+                # count it explicitly; structural completion is not quality.
+                if kind == "snapshot":
+                    require(not snapshot, "multiple snapshots in session")
+                    snapshot = True
+                try:
+                    payload = parse(raw)
+                    require(type(payload) is dict, "payload not object")
+                    if kind == "snapshot":
+                        require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
+                                and type(payload.get("asks")) is list, "invalid snapshot shape")
+                        counts["snapshot_shape_ok"] += 1
+                    else:
+                        data = payload.get("data")
+                        require(type(data) is dict and data.get("s") == "BTCUSDT", "invalid instrument")
+                        stream = payload.get("stream")
+                        if stream == "btcusdt@depth@100ms" and data.get("e") == "depthUpdate":
+                            require(integer(data.get("U")) and integer(data.get("u")), "invalid depth IDs")
+                            counts["raw_depth"] += 1
+                        elif stream == "btcusdt@aggTrade" and data.get("e") == "aggTrade":
+                            require(integer(data.get("a")), "invalid trade ID")
+                            counts["raw_trade"] += 1
+                        else:
+                            raise AuditError("unknown stream")
+                except (ValueError, TypeError, RecursionError):
+                    counts["malformed_payload"] += 1
+            elif kind == "run_end":
+                require(not active and sid == 0, "run ended with active session")
+                summary = parse(raw)
+                require(type(summary) is dict and set(summary) == {"depth", "trade", "old", "sessions", "interruptions"}
+                        and all(integer(x) for x in summary.values()), "invalid summary")
+                require(summary["sessions"] == session and summary["interruptions"] == counts["session_error"],
+                        "session summary mismatch")
+                require(summary["depth"] <= counts["raw_depth"] and summary["trade"] <= counts["raw_trade"]
+                        and summary["depth"] + summary["trade"] + summary["old"] <= counts["raw_depth"] + counts["raw_trade"],
+                        "accepted counters exceed archived input")
+                final = summary
+            else:
+                raise AuditError("unknown record kind")
+    require(meta is not None and final is not None, "incomplete capture: missing run marker")
+    return {"sha256": sha.hexdigest(), "bytes": total_bytes, "records": seq,
+            "format": 2, "metadata": meta, "record_counts": dict(counts), "collector_summary": final,
+            "wall_clock_backsteps": wall_backsteps, "observed_seconds": (last_mono-start_mono)/1e9,
+            "structural_complete": True, "accepted_market_present": final["depth"] > 0 and final["trade"] > 0,
+            "scope": "structural audit only; no independent accepted-event replay, exchange completeness or latency proof"}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("capture", type=Path)
+    args = parser.parse_args()
+    try:
+        report = audit(args.capture)
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
+        print(json.dumps({"structural_complete": False, "error": str(exc)}))
+        return 1
+    print(json.dumps(report, indent=2))
+    return 0 if report["accepted_market_present"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
