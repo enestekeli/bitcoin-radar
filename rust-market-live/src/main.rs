@@ -12,6 +12,7 @@ mod supervisor;
 mod normalize;
 mod data_quality;
 mod cross_venue;
+mod instrument_meta;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -258,6 +259,18 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--instrument-meta" {
+        let output=args.next().ok_or("missing new metadata file")?;
+        if args.next().is_some(){return Err("unexpected metadata argument".into());}
+        return instrument_meta::fetch(Path::new(&output)).await;
+    }
+    if path == "--enrich" {
+        let input=args.next().ok_or("missing normalized archive")?;
+        let meta=args.next().ok_or("missing metadata snapshot")?;
+        let output=args.next().ok_or("missing new enriched output")?;
+        if args.next().is_some(){return Err("unexpected enrich argument".into());}
+        return instrument_meta::enrich(Path::new(&input),Path::new(&meta),Path::new(&output));
+    }
     if path == "--cross-venue" {
         let dir=args.next().ok_or("missing multi capture directory")?;
         let output=args.next().ok_or("missing new cross-venue report")?;
