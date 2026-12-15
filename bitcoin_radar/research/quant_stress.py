@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from bitcoin_radar.research.protocol_resources import read_protocol, data_root
+from bitcoin_radar.research.registry import Journal
 from bitcoin_radar.simulation.backtest import Config, replay
 from bitcoin_radar.research.quant_archive import ms, months, fetch_month, aggregate_4h, OUTAGE_MISSING
 from bitcoin_radar.research.quant_lab import protocol, trial_log, calendar_years, groups
@@ -69,14 +70,20 @@ def run(root,loader=fetch_month):
     base,bhash=protocol()
     p,phash=stress_protocol()
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
-    rid=uuid.uuid4().hex
+    with Journal(root,'cost-stress-v1',phash,p['expected_trials']) as journal:
+        return _run(root,loader,base,bhash,p,phash,journal)
+
+def _run(root,loader,base,bhash,p,phash,journal):
+    rid=journal.run_id
     ledger=root/("stress-trials-"+rid+".jsonl")
     series,begin,manifest,missing=development_rows(base,root,loader)
+    journal.dataset(dict(baseline_protocol_sha256=bhash,archives=manifest),series)
     results=[]
     for scenario,config in trial_configs(base):
         trial=dict(run_id=rid,protocol_hash=phash,scenario=scenario,interval="4h",
                    strategy=config.strategy,filter_multiple=config.min_target_cost_multiple,
                    fee_bps=config.fee_bps,slippage_bps=config.slippage_bps)
+        key=journal.trial(dict(scenario=scenario,interval="4h"),config)
         trial_log(ledger,dict(trial,event="started"))
         try:
             r=replay(series,"4h",config,start=begin,allow_outage=True)
@@ -87,10 +94,12 @@ def run(root,loader=fetch_month):
                      entry_regimes=groups(r["trades"]))
             results.append(row)
             trial_log(ledger,dict(trial,event="completed",metrics=m))
+            journal.complete(key,m)
             print(json.dumps(dict(trial,return_pct=m["return_pct"],trades=m["trade_count"],
                   mean_r=m["mean_r"],max_drawdown_pct=m["max_drawdown_pct"],
                   cost_rejections=m["cost_rejections"],static_buy_hold_pct=base["allocation"]*m["buy_hold_return_pct"]),allow_nan=False),flush=True)
         except Exception as e:
+            if journal.state.trials.get(key)=="started":journal.fail_trial(key,e)
             trial_log(ledger,dict(trial,event="failed",error=type(e).__name__))
             raise
     if len(results)!=p["expected_trials"]:
@@ -101,6 +110,7 @@ def run(root,loader=fetch_month):
                 caveat="Hypothetical friction sensitivity; no independent evidence, no actual fee estimate, no selection. Prior market trial total unknown.")
     dest=root/("stress-"+rid+".json")
     dest.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+    journal.finish(dest)
     print("Report:",dest,flush=True)
     return report
 

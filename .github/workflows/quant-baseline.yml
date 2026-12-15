@@ -5,6 +5,7 @@ on:
       - 'quant_lab.py'
       - 'quant_archive.py'
       - 'bitcoin_radar/research/quant_lab.py'
+      - 'bitcoin_radar/research/registry.py'
       - 'bitcoin_radar/research/quant_archive.py'
       - 'bitcoin_radar/research/protocol_resources.py'
       - 'quant_protocol.json'
@@ -22,11 +23,26 @@ jobs:
         with:
           python-version: '3.12'
       - run: python quant_lab.py
+      - name: Verify recorded trial journals
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bitcoin_radar.research.registry import verify
+          reports=list(Path("quant_data").glob("development-*.json"))
+          assert len(reports)==1, reports
+          report=reports[0]
+          journal=report.parent/"registry"/(report.stem.split("-",1)[1]+".jsonl")
+          result=verify(journal,report)
+          assert result["status"]=="completed", result
+          print(result)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: development-research
           path: |
             quant_data/development-*.json
+            quant_data/registry/*.jsonl
             quant_data/trials.jsonl
           if-no-files-found: warn

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date,datetime,timezone
 from pathlib import Path
 from bitcoin_radar.research.protocol_resources import read_protocol, data_root
+from bitcoin_radar.research.registry import Journal
 from statistics import mean
 from bitcoin_radar.simulation.backtest import Config,replay
 from bitcoin_radar.research.quant_archive import ms,months,fetch_month,aggregate_4h
@@ -32,7 +33,12 @@ def calendar_years(equity,initial):
     return result
 def run(root,loader=fetch_month):
     p,phash=protocol();root=Path(root);root.mkdir(parents=True,exist_ok=True)
-    run_id=uuid.uuid4().hex;ledger=root/'trials.jsonl'
+    expected=len(p['intervals'])*len(p['strategies'])*len(p['filter_multiples'])
+    with Journal(root,'baseline-v1',phash,expected) as journal:
+        return _run(root,loader,p,phash,journal)
+
+def _run(root,loader,p,phash,journal):
+    run_id=journal.run_id;ledger=root/'trials.jsonl'
     start=date.fromisoformat(p['warmup_start']);end=date.fromisoformat(p['development_end'])
     # No argument can select validation or holdout. Only development months enter the loader.
     dates=list(months(start,end))
@@ -43,6 +49,7 @@ def run(root,loader=fetch_month):
     if actual!=sorted(set(actual)) or set(actual)-expected or expected-set(actual)-{OUTAGE_MISSING}:raise ValueError('development coverage mismatch')
     if expected-set(actual) and not any(x.get('outages') for x in manifest):raise ValueError('missing outage provenance')
     from bitcoin_radar.orchestration.engine import INTERVALS
+    journal.dataset(manifest,rows)
     results=[]
     for interval in p['intervals']:
         series=rows if interval=='1h' else aggregate_4h(rows)
@@ -51,19 +58,23 @@ def run(root,loader=fetch_month):
             for multiple in p['filter_multiples']:
                 config=Config(strategy=strategy,min_target_cost_multiple=multiple,**{k:p[k] for k in ('fee_bps','slippage_bps','allocation','risk_fraction','fast','slow','atr_stop','reward_multiple','trailing')})
                 trial=dict(run_id=run_id,protocol_hash=phash,interval=interval,strategy=strategy,filter_multiple=multiple)
+                key=journal.trial(dict(interval=interval,strategy=strategy,filter_multiple=multiple),config)
                 trial_log(ledger,dict(trial,event='started',epoch=time.time()))
                 try:
                     r=replay(series,interval,config,start=begin,allow_outage=True)
                     m=r['metrics']
                     result=dict(trial,metrics=m,calendar_year_return_pct=calendar_years(r['equity'],config.initial_cash),entry_regimes=groups(r['trades']),regime_bar_counts=r['regime_counts'])
                     results.append(result);trial_log(ledger,dict(trial,event='completed',metrics=m))
+                    journal.complete(key,m)
                     print(json.dumps(dict(interval=interval,strategy=strategy,filter=multiple,return_pct=m['return_pct'],trades=m['trade_count'],mean_r=m['mean_r'],max_drawdown_pct=m['max_drawdown_pct'],cost_rejections=m['cost_rejections']),allow_nan=False),flush=True)
                 except Exception as e:
+                    if journal.state.trials.get(key)=='started':journal.fail_trial(key,e)
                     trial_log(ledger,dict(trial,event='failed',error=type(e).__name__));raise
     report=dict(run_id=run_id,protocol=p,protocol_sha256=phash,archive_manifest=manifest,results=results,attempted_trials=len(results),
                 historical_bars=len(rows),missing_hourly_opens=sorted(expected-set(actual)),data_policy='documented-halt-v1; no new signals for 200 completed bars after disruption; existing positions carried; 4h disrupted group uses observed hourly protective checks',status='development_only',holdout_read=False,
                 caveat='In-sample baseline only, no proven edge. Entry regimes use causal existing regime labels; year returns are marked equity, not independent trials. Prior experiments outside this log are unknown; no deflated Sharpe or significance claim.')
     path=root/('development-'+run_id+'.json');path.write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf-8')
+    journal.finish(path)
     print('Report:',path,flush=True);return report
 def main():
     parser=argparse.ArgumentParser();parser.add_argument("--data-root",type=Path);args=parser.parse_args();run(data_root(ROOT,"quant_data",args.data_root))
