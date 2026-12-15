@@ -36,7 +36,7 @@ Python-only changes.
 - `structure` → `bitcoin_radar.analysis.structure`
 - `volume_profile` → `bitcoin_radar.analysis.volume_profile`
 - `flow_context` → `bitcoin_radar.analysis.flow_context`
-- `engine` → `bitcoin_radar.analysis.engine`
+- `engine` → `bitcoin_radar.orchestration.engine`
 - `micro_regime` → `bitcoin_radar.analysis.micro_regime`
 - `walls` → `bitcoin_radar.analysis.walls`
 - `strategies` → `bitcoin_radar.strategy.policies`

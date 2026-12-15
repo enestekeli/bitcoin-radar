@@ -16,7 +16,7 @@ MIGRATED = {
     "structure": "analysis.structure",
     "volume_profile": "analysis.volume_profile",
     "flow_context": "analysis.flow_context",
-    "engine": "analysis.engine",
+    "engine": "orchestration.engine",
     "micro_regime": "analysis.micro_regime",
     "walls": "analysis.walls",
     "strategies": "strategy.policies",
@@ -29,6 +29,7 @@ MIGRATED = {
 }
 ALLOWED = {
     "analysis": {"analysis"},
+    "orchestration": {"analysis", "strategy", "orchestration"},
     "data": {"data", "analysis"},
     "strategy": {"analysis", "strategy"},
     "risk": {"risk"},
