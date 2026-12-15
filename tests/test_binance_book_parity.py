@@ -1,0 +1,76 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from binance_book_parity import run,URL
+
+def snap(i,b=None,a=None):
+    return {"lastUpdateId":i,"bids":b or [["99","2"],["98","1"],["97","1"]],
+            "asks":a or [["101","2"],["102","1"],["103","1"]]}
+
+def diff(u,v,b=None,a=None):
+    return {"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","s":"BTCUSDT","U":u,"u":v,"b":b or [],"a":a or []}}
+
+class ParityTests(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.cap=Path(t.name)/"raw.jsonl"
+        self.ref=Path(t.name)/"ref.jsonl"
+
+    def fixture(self,events,refs,anchor=None,pre=()):
+        rows=[]
+        def add(kind,sid,raw):
+            i=len(rows)
+            rows.append(dict(version=2,seq=i,kind=kind,session=sid,receipt_wall_ms=1000+i,receipt_mono_ns=i*1000,raw=raw))
+        add("run_begin",0,json.dumps(dict(venue="binance",market="spot",symbol="BTCUSDT",requested_seconds=60)))
+        add("session_begin",1,"")
+        for x in pre:
+            add("event",1,json.dumps(x))
+        add("snapshot",1,json.dumps(anchor or snap(10)))
+        for x in events:
+            add("event",1,json.dumps(x))
+        add("session_end",1,"time limit")
+        add("run_end",0,json.dumps(dict(depth=len(events)+len(pre),trade=0,old=0,sessions=1,interruptions=0)))
+        self.cap.write_text("\n".join(json.dumps(r) for r in rows)+"\n",encoding="utf-8")
+        data=[]
+        for i,r in enumerate(refs):
+            data.append(dict(version=1,probe=i,source="binance",market="spot",symbol="BTCUSDT",url=URL,
+                http_status=200 if r else 429,error=None if r else "rate limit",raw=json.dumps(r) if r else None))
+        self.ref.write_text("\n".join(json.dumps(r) for r in data)+"\n",encoding="utf-8")
+        return run(self.cap,self.ref,2)
+
+    def test_exact_and_mismatch(self):
+        r=self.fixture([diff(11,11,[["99","3"]]),diff(12,12)],
+                       [snap(11,[["99","3"],["98","1"]]),snap(12)])
+        self.assertEqual(r["checkpoint_status_counts"],{"exact_match":1,"exact_mismatch":1})
+        self.assertTrue(r["any_mismatch"])
+
+    def test_partial_never_exact(self):
+        r=self.fixture([diff(11,15,[["99","3"]])],[snap(12),snap(10),None])
+        self.assertEqual(r["checkpoint_status_counts"],{"partial_consistent":1,"anchor_only":1,"probe_failed":1})
+        self.assertFalse(r["some_exact_comparison"])
+        self.assertIsNone(r["exact_match_ratio"])
+
+    def test_gap_and_unaligned(self):
+        r=self.fixture([diff(12,13)],[snap(13)])
+        self.assertEqual(r["replay"]["sequence_gaps"],1)
+        self.assertEqual(r["checkpoint_status_counts"],{"not_aligned":1})
+
+    def test_unknown_tail_not_pass(self):
+        r=self.fixture([diff(11,11,[["99","0"],["98","0"]])],[snap(11,[["97","1"],["96","1"]])])
+        self.assertEqual(r["checkpoint_status_counts"],{"insufficient_coverage":1})
+
+    def test_buffered_bridge(self):
+        r=self.fixture([diff(12,12)],[snap(11,[["99","3"],["98","1"]])],pre=[diff(10,11,[["99","3"]])])
+        self.assertEqual(r["checkpoint_status_counts"],{"exact_match":1})
+
+    def test_invalid_cross_no_partial_success(self):
+        r=self.fixture([diff(11,15,[["102","3"]])],[snap(12)])
+        self.assertEqual(r["replay"]["invalid_book_after_delta"],1)
+        self.assertEqual(r["checkpoint_status_counts"],{"not_aligned":1})
+
+if __name__=="__main__":
+    unittest.main()

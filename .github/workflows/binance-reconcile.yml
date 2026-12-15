@@ -3,12 +3,16 @@ on:
   push:
     paths:
       - 'scripts/binance_reconcile.py'
+      - 'scripts/binance_book_parity.py'
+      - 'tests/test_binance_book_parity.py'
       - 'scripts/rust_capture_audit.py'
       - 'tests/test_binance_reconcile.py'
       - '.github/workflows/binance-reconcile.yml'
   pull_request:
     paths:
       - 'scripts/binance_reconcile.py'
+      - 'scripts/binance_book_parity.py'
+      - 'tests/test_binance_book_parity.py'
       - 'scripts/rust_capture_audit.py'
       - 'tests/test_binance_reconcile.py'
       - '.github/workflows/binance-reconcile.yml'
@@ -27,3 +31,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_binance_reconcile.py -v
+      - run: python -m unittest discover -s tests -p test_binance_book_parity.py -v
