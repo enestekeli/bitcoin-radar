@@ -1,9 +1,32 @@
 name: Rust market stress
 on:
+  # Documentation and Python-only changes do not rerun the expensive stress suite.
+  # Keep all engine code, build inputs and this workflow itself covered.
   push:
     paths:
-      - 'rust-market-live/**'
-      - 'rust-market-core/**'
+      - 'rust-market-live/src/**'
+      - 'rust-market-core/src/**'
+      - 'rust-market-live/tests/**'
+      - 'rust-market-core/tests/**'
+      - 'rust-market-live/benches/**'
+      - 'rust-market-core/benches/**'
+      - 'rust-market-live/examples/**'
+      - 'rust-market-core/examples/**'
+      - 'rust-market-live/build.rs'
+      - 'rust-market-core/build.rs'
+      - 'rust-market-live/Cargo.toml'
+      - 'rust-market-core/Cargo.toml'
+      - 'rust-market-live/Cargo.lock'
+      - 'rust-market-core/Cargo.lock'
+      - 'rust-market-live/.cargo/**'
+      - 'rust-market-core/.cargo/**'
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain'
+      - 'rust-toolchain.toml'
+      - 'rust-market-live/rust-toolchain*'
+      - 'rust-market-core/rust-toolchain*'
       - '.github/workflows/rust-market-stress.yml'
   workflow_dispatch:
 permissions:
