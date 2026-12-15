@@ -33,6 +33,17 @@ jobs:
       - run: cargo +stable generate-lockfile --manifest-path rust-market-live/Cargo.toml
       - run: cargo +stable test --locked --manifest-path rust-market-live/Cargo.toml
       - run: cargo +stable build --locked --release --manifest-path rust-market-live/Cargo.toml
+      - name: Windows diagnostic harness smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ./scripts/rust_live_diagnostics.ps1 -Synthetic -Events 200 -OutputRoot ./diagnostics-ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-diagnostic-smoke
+          path: diagnostics-ci/**/host-summary.json
       - uses: actions/upload-artifact@v4
         with:
           name: live-lock-${{ matrix.os }}
