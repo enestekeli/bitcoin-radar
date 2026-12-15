@@ -32,8 +32,15 @@ with no detected replay error or comparison mismatch.
 This verifies an independently reconstructed raw spot book against a
 separate provider REST read, not the actual Rust in-memory state. REST
 and WS share upstream provider. No claim of complete market truth.
-Futures has different pu/bootstrap semantics and currently records
-deltas without a snapshot; separate futures verification remains open.
+USD-M futures now archives a 1000-level initial REST snapshot, buffers
+bounded depth updates and reconstructs its own book via U <= L <= u
+then pu == previous u, not spot's integer-contiguous update rule. Separate
+Python FuturesReplay checks exact event endpoints only; old archives
+without snapshots cannot establish parity. Use --market usdt_perpetual
+on collect and verify, and capture --multi run-futures 240 binance-futures.
+The futures Rust accepted depth count now means snapshot-linked book
+updates, not raw differential frames. Partial futures alignment is
+intentionally not attempted.
 Periodic REST polling must be budgeted alongside the primary capture
 and is opt-in. No live API test yet.
 

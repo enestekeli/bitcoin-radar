@@ -3,7 +3,7 @@ use super::{Archive, Counts, Result, MAX_FRAME, mono_ns, wall_ms};
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::Fixed;
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::{collections::BTreeMap,time::{Duration, Instant}};
 use tokio::time::{timeout, sleep, interval, MissedTickBehavior};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -11,6 +11,10 @@ const URL:&str="wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade
 const DEPTH_URL:&str="wss://fstream.binance.com/public/stream?streams=btcusdt@depth@100ms";
 const OI_URL:&str="https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT";
 const MAX_OI:usize=16*1024;
+const SNAP_URL:&str="https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000";
+const MAX_LEVELS:usize=20_000;
+const MAX_PENDING:usize=2000;
+const MAX_PENDING_BYTES:usize=16*1024*1024;
 #[derive(Debug,PartialEq,Eq)]
 enum Frame { Mark, Trade(u64), Liquidation }
 
@@ -103,6 +107,64 @@ fn depth(raw:&str,now:u64,previous:Option<u64>)->Result<u64>{
     }
     Ok(last)
 }
+type Side=BTreeMap<u64,u64>;
+fn book_side(v:&Value,allow_zero:bool)->Result<Side>{
+    let a=v.as_array().ok_or("missing book side")?;
+    if a.len()>MAX_LEVELS{return Err("book side capacity".into());}
+    let mut out=Side::new();
+    for r in a{
+        let pair=r.as_array().ok_or("invalid book row")?;
+        if pair.len()!=2{return Err("invalid book row size".into());}
+        let parse=|x:&Value|->Result<u64>{Ok(Fixed::parse(x.as_str().ok_or("invalid book decimal type")?).map_err(|_|"invalid book decimal")?.units())};
+        let p=parse(&pair[0])?;let q=parse(&pair[1])?;
+        if p==0||(!allow_zero&&q==0)||out.insert(p,q).is_some(){return Err("zero or duplicate book level".into());}
+    }
+    Ok(out)
+}
+struct Delta{first:u64,last:u64,previous:u64,bids:Side,asks:Side}
+impl Delta{
+    fn parse(raw:&str,now:u64)->Result<Self>{
+        depth(raw,now,None)?;
+        let e:Value=serde_json::from_str(raw)?;let v=&e["data"];
+        Ok(Self{first:integer(v,"U")?,last:integer(v,"u")?,previous:integer(v,"pu")?,bids:book_side(&v["b"],true)?,asks:book_side(&v["a"],true)?})
+    }
+}
+struct FuturesBook{last:u64,bridged:bool,bids:Side,asks:Side}
+impl FuturesBook{
+    fn snapshot(raw:&str)->Result<Self>{
+        let v:Value=serde_json::from_str(raw)?;
+        let b=Self{last:integer(&v,"lastUpdateId")?,bridged:false,bids:book_side(&v["bids"],false)?,asks:book_side(&v["asks"],false)?};
+        if b.bids.len()>1000||b.asks.len()>1000{return Err("unexpected snapshot depth".into());}
+        b.validate()?;Ok(b)
+    }
+    fn validate(&self)->Result<()>{
+        if self.bids.len()+self.asks.len()>MAX_LEVELS{return Err("futures book capacity".into());}
+        match(self.bids.last_key_value(),self.asks.first_key_value()){
+            (Some((b,_)),Some((a,_))) if b<a=>Ok(()),_=>Err("empty or crossed futures book".into())
+        }
+    }
+    fn apply(&mut self,d:Delta)->Result<bool>{
+        if !self.bridged{
+            if d.last<self.last{return Ok(false);}
+            if d.first>self.last||d.last<self.last{return Err("futures snapshot bridge missing".into());}
+        }else if d.previous!=self.last||d.last<=self.last{
+            return Err("futures snapshot-linked pu discontinuity".into());
+        }
+        for(side,changes)in [(&mut self.bids,d.bids),(&mut self.asks,d.asks)]{
+            for(p,q)in changes{if q==0{side.remove(&p);}else{side.insert(p,q);}}
+        }
+        self.validate()?;self.last=d.last;self.bridged=true;Ok(true)
+    }
+}
+async fn fetch_snapshot(client:&reqwest::Client)->Result<String>{
+    timeout(Duration::from_secs(10),async{
+        let mut r=client.get(SNAP_URL).header("Cache-Control","no-cache").send().await?.error_for_status()?;
+        if r.headers().get("age").is_some_and(|v|v.as_bytes()!=b"0"){return Err("cached futures snapshot".into());}
+        let mut bytes=Vec::new();
+        while let Some(c)=r.chunk().await?{if c.len()>4*1024*1024-bytes.len(){return Err("futures snapshot size".into());}bytes.extend_from_slice(&c);}
+        Ok(String::from_utf8(bytes)?)
+    }).await?
+}
 fn oi(raw:&str,now:u64)->Result<u64>{
     if raw.len()>MAX_OI{return Err("OI response too large".into());}
     let v:Value=serde_json::from_str(raw)?;
@@ -133,6 +195,10 @@ pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Insta
     let mut last_wall=None;
     let mut last_trade:Option<u64>=None;
     let mut last_depth_id=None;
+    let mut book:Option<FuturesBook>=None;
+    let mut pending:Vec<Delta>=Vec::new();let mut pending_bytes=0usize;
+    let bootstrap=Instant::now();
+    let mut snapshot=Box::pin(fetch_snapshot(client));
     let mut last_mark=Instant::now();
     let mut last_depth=Instant::now();
     let mut last_oi=None;
@@ -143,8 +209,18 @@ pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Insta
         // One owner for the archive preserves local observation order.
         tokio::select!{
             _=check.tick()=>{
+                if !book.as_ref().is_some_and(|b|b.bridged)&&bootstrap.elapsed()>=Duration::from_secs(15){return Err("futures book bootstrap timeout".into());}
                 if last_mark.elapsed()>=Duration::from_secs(10){return Err("futures mark timeout".into());}
                 if last_depth.elapsed()>=Duration::from_secs(10){return Err("futures depth timeout".into());}
+            }
+            response=&mut snapshot, if book.is_none()=>{
+                let raw=response?;let wall=wall_ms()?;let mono=mono_ns(start);
+                if last_wall.is_some_and(|x|wall<x){return Err("futures wall clock backstep".into());}
+                last_wall=Some(wall);
+                archive.record("snapshot",id,wall,mono,&raw)?;
+                let mut b=FuturesBook::snapshot(&raw)?;
+                for d in pending.drain(..){if b.apply(d)?{counts.depth+=1;}else{counts.old+=1;}}
+                pending_bytes=0;book=Some(b);
             }
             response=&mut request=>{
                 let wall=wall_ms()?;let mono=mono_ns(start);
@@ -204,8 +280,16 @@ pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Insta
                         let _handling=archive.telemetry.handler(start,mono);
                         if raw.len()>MAX_FRAME{return Err("futures depth frame too large".into());}
                         archive.record("event",id,wall,mono,raw.as_str())?;
-                        last_depth_id=Some(depth(raw.as_str(),wall,last_depth_id)?);
-                        last_depth=Instant::now();counts.depth+=1;
+                        let d=Delta::parse(raw.as_str(),wall)?;
+                        if last_depth_id.is_some_and(|p|d.previous!=p||d.last<=p){return Err("futures depth sequence discontinuity".into());}
+                        last_depth_id=Some(d.last);
+                        last_depth=Instant::now();
+                        if let Some(b)=&mut book{
+                            if b.apply(d)?{counts.depth+=1;}else{counts.old+=1;}
+                        }else{
+                            if pending.len()>=MAX_PENDING||raw.len()>MAX_PENDING_BYTES-pending_bytes{return Err("futures snapshot bootstrap overflow".into());}
+                            pending_bytes+=raw.len();pending.push(d);
+                        }
                     }
                     Message::Ping(_)=>{timeout(Duration::from_secs(2),public.flush()).await??;}
                     Message::Pong(_)=>{},
@@ -231,6 +315,19 @@ mod tests{
         assert!(depth(D,1000,Some(12)).is_err());
         assert!(depth(&D.replace("98","99"),1000,None).is_err());
         assert!(depth(&D.replace("\"99\",\"0\"","\"99\",\"-1\""),1000,None).is_err());
+    }
+    #[test]fn snapshot_bridge_and_pu(){
+        let s=r#"{"lastUpdateId":11,"bids":[["99","1"],["97","1"]],"asks":[["101","1"]]}"#;
+        let mut b=FuturesBook::snapshot(s).unwrap();
+        assert!(b.apply(Delta::parse(D,1000).unwrap()).unwrap());
+        assert_eq!(b.last,12);assert!(!b.bids.contains_key(&Fixed::parse("99").unwrap().units()));
+        let mut next=Delta::parse(D,1000).unwrap();next.first=14;next.last=15;next.previous=12;
+        assert!(b.apply(next).unwrap());assert_eq!(b.last,15);
+        assert!(b.apply(Delta::parse(D,1000).unwrap()).is_err());
+        let mut gap=FuturesBook::snapshot(&s.replace("11","10")).unwrap();
+        assert!(gap.apply(Delta::parse(D,1000).unwrap()).is_err());
+        let mut eq=FuturesBook::snapshot(&s.replace("11","12")).unwrap();
+        assert!(eq.apply(Delta::parse(D,1000).unwrap()).unwrap());
     }
     #[test]fn oi_quantity_time_and_symbol(){
         let o=r#"{"symbol":"BTCUSDT","openInterest":"10659.509","time":1000}"#;

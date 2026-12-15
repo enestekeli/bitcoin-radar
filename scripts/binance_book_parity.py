@@ -21,6 +21,8 @@ from rust_capture_audit import audit, parse, require, MAX_LINE, MAX_FILE
 from binance_reconcile import fixed, unsigned
 
 URL = "https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=100"
+FUTURES_URL = "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=100"
+URLS = {"spot": URL, "usdt_perpetual": FUTURES_URL}
 MAX_BODY = 4 * 1024 * 1024
 MAX_PROBES = 120
 MAX_PENDING = 2000
@@ -71,7 +73,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def collect(path, probes, interval):
+def collect(path, probes, interval, market="spot"):
+    url = URLS[market]
     require(1 <= probes <= MAX_PROBES and 10 <= interval <= 300, "probe limits")
     opener = urllib.request.build_opener(NoRedirect())
     with path.open("x", encoding="utf-8") as out:
@@ -82,7 +85,7 @@ def collect(path, probes, interval):
             raw = None
             error = None
             try:
-                req = urllib.request.Request(URL, headers={"Cache-Control":"no-cache, no-store","User-Agent":"BitcoinRadarParity/1"})
+                req = urllib.request.Request(url, headers={"Cache-Control":"no-cache, no-store","User-Agent":"BitcoinRadarParity/1"})
                 with opener.open(req, timeout=5) as response:
                     status = response.status
                     require(response.headers.get("Age","0") == "0", "cached checkpoint")
@@ -94,8 +97,8 @@ def collect(path, probes, interval):
                 if isinstance(exc, urllib.error.HTTPError):
                     status = exc.code
                 error = str(exc)[:512]
-            row = {"version": SCHEMA,"probe": i,"source": "binance","market":"spot","symbol":"BTCUSDT",
-                   "url":URL,"start_wall_ms":wall,"end_wall_ms":time.time_ns()//1_000_000,
+            row = {"version": SCHEMA,"probe": i,"source": "binance","market":market,"symbol":"BTCUSDT",
+                   "url":url,"start_wall_ms":wall,"end_wall_ms":time.time_ns()//1_000_000,
                    "elapsed_ns":time.monotonic_ns()-began,"http_status":status,"error":error,"raw":raw}
             out.write(json.dumps(row,ensure_ascii=True)+"\n")
             out.flush()
@@ -107,7 +110,7 @@ def collect(path, probes, interval):
     return 0
 
 
-def checkpoints(path):
+def checkpoints(path, market="spot"):
     refs = []
     reports = []
     digest = hashlib.sha256()
@@ -120,7 +123,7 @@ def checkpoints(path):
             r = parse(line)
             i = len(reports)
             require(i < MAX_PROBES and type(r) is dict and r.get("version")==SCHEMA and r.get("probe")==i
-                    and (r.get("source"),r.get("market"),r.get("symbol"),r.get("url"))==("binance","spot","BTCUSDT",URL),
+                    and (r.get("source"),r.get("market"),r.get("symbol"),r.get("url"))==("binance",market,"BTCUSDT",URLS[market]),
                     "checkpoint identity/sequence")
             report = {"probe":i,"status":"not_aligned","update_id":None}
             reports.append(report)
@@ -261,13 +264,79 @@ class Replay:
         self.pending.append(d)
 
 
-def run(capture,reference,n):
+class FuturesReplay(Replay):
+    """USD-M bridge U <= snapshot ID <= u, then pu == preceding u.
+    No inference that global futures update IDs are contiguous integers.
+    Intermediate batched checkpoints deliberately remain unaligned.
+    """
+    def reset(self):
+        super().reset()
+        self.bridged=False
+        self.previous_stream=None
+
+    def event(self,raw):
+        if self.failed:
+            return
+        obj=parse(raw)
+        require(type(obj) is dict,"bad futures frame")
+        if obj.get("stream") != "btcusdt@depth@100ms":
+            require(obj.get("stream") in ("btcusdt@aggTrade","btcusdt@markPrice@1s","btcusdt@forceOrder"),"unknown futures stream")
+            return
+        v=obj["data"]
+        require(type(v.get("pu")) is int and ("st" not in v or type(v["st"]) is int and v["st"]==1),"invalid futures previous ID or market")
+        u,last,b,a=delta(raw)
+        pu=unsigned(v["pu"])
+        if pu>=last or self.previous_stream is not None and (pu!=self.previous_stream or last<=self.previous_stream):
+            self.invalidate("sequence_gaps")
+            return
+        self.previous_stream=last
+        d=(u,last,pu,b,a)
+        if self.book is not None:
+            self.apply(d)
+            return
+        self.pending_bytes+=len(raw.encode("utf-8"))
+        if len(self.pending)>=MAX_PENDING or self.pending_bytes>MAX_PENDING_BYTES:
+            self.invalidate("bootstrap_overflow")
+            return
+        self.pending.append(d)
+
+    def apply(self,d):
+        u,last,pu,db,da=d
+        prev,b,a,low,high=self.book
+        if not self.bridged:
+            if last<prev:
+                self.stats["old_deltas"]+=1
+                return
+            if not u<=prev<=last:
+                self.invalidate("sequence_gaps")
+                return
+        elif pu!=prev or last<=prev:
+            self.invalidate("sequence_gaps")
+            return
+        for side,changes in ((b,db),(a,da)):
+            for p,q in changes.items():
+                if q:
+                    side[p]=q
+                else:
+                    side.pop(p,None)
+        if not b or not a or max(b)>=min(a) or len(b)+len(a)>MAX_LEVELS:
+            self.invalidate("invalid_book_after_delta")
+            return
+        self.book=(last,b,a,low,high)
+        self.bridged=True
+        self.stats["applied_deltas"]+=1
+        # Equality with the primary anchor isn't independent replay evidence.
+        if last>prev:
+            self.check(last,last,None,True,self.book)
+
+
+def run(capture,reference,n,market="spot"):
     require(1<=n<=100,"top N must be 1..100")
     a=audit(capture)
     m=a["metadata"]
-    require((m["venue"],m["market"],m["symbol"])==("binance","spot","BTCUSDT"),"spot capture required")
-    refs,reports,refhash=checkpoints(reference)
-    replay=Replay(refs,reports,n)
+    require((m["venue"],m["market"],m["symbol"])==("binance",market,"BTCUSDT"),"capture market mismatch")
+    refs,reports,refhash=checkpoints(reference,market)
+    replay=(Replay if market=="spot" else FuturesReplay)(refs,reports,n)
     h=hashlib.sha256()
     total=0
     with capture.open("rb") as f:
@@ -293,14 +362,14 @@ def run(capture,reference,n):
     require(h.hexdigest()==a["sha256"],"capture changed during replay")
     counts=Counter(r["status"] for r in reports)
     exact=counts["exact_match"]+counts["exact_mismatch"]
-    return {"version":SCHEMA,"top_n_per_side":n,"raw_sha256":a["sha256"],"checkpoint_sha256":refhash,
+    return {"version":SCHEMA,"market":market,"top_n_per_side":n,"raw_sha256":a["sha256"],"checkpoint_sha256":refhash,
             "checkpoint_attempts":len(reports),"checkpoint_status_counts":dict(counts),
             "exact_comparisons":exact,"exact_matches":counts["exact_match"],
             "exact_match_ratio":None if not exact else counts["exact_match"]/exact,
             "exact_coverage_ratio":exact/len(reports),"replay":dict(replay.stats),
             "collector_interruptions":a["collector_summary"]["interruptions"],"checkpoints":reports,
             "some_exact_comparison":bool(exact),"any_mismatch":bool(counts["exact_mismatch"]+counts["partial_mismatch"]),
-            "scope":"independent offline parser; separate REST read path from same provider, not independent market truth or comparison of Rust in-memory state. Partial comparisons never count as exact. No futures reconstruction."}
+            "scope":"independent offline parser; separate REST read path from same provider, not independent market truth or comparison of Rust in-memory state. Partial comparisons never count as exact. Futures uses exact boundaries only."}
 
 
 def main():
@@ -310,17 +379,19 @@ def main():
     c.add_argument("output",type=Path)
     c.add_argument("--probes",type=int,default=6)
     c.add_argument("--interval",type=int,default=30)
+    c.add_argument("--market",choices=URLS,default="spot")
     v=sub.add_parser("verify")
     v.add_argument("capture",type=Path)
     v.add_argument("checkpoints",type=Path)
     v.add_argument("output",type=Path)
     v.add_argument("--top",type=int,default=20)
+    v.add_argument("--market",choices=URLS,default="spot")
     a=p.parse_args()
     try:
         if a.command=="collect":
-            return collect(a.output,a.probes,a.interval)
+            return collect(a.output,a.probes,a.interval,a.market)
         require(not a.output.exists(),"output exists")
-        r=run(a.capture,a.checkpoints,a.top)
+        r=run(a.capture,a.checkpoints,a.top,a.market)
         with a.output.open("x",encoding="utf-8") as f:
             json.dump(r,f,indent=2,allow_nan=False)
             f.write("\n")

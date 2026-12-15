@@ -138,7 +138,7 @@ def audit(path):
                 # Raw text can be malformed at source. Keep it as evidence but
                 # count it explicitly; structural completion is not quality.
                 if kind == "snapshot":
-                    require(meta["venue"] == "binance" and meta["market"] == "spot" and not snapshot, "unexpected or multiple snapshots in session")
+                    require(meta["venue"] == "binance" and meta["market"] in ("spot", "usdt_perpetual") and not snapshot, "unexpected or multiple snapshots in session")
                     snapshot = True
                 try:
                     if meta["venue"] == "okx" and raw == "pong":

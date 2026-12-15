@@ -131,8 +131,9 @@ pub(super) fn normalize(src:Source,kind:&str,raw:&str)->Result<Value>{
         }
         return Ok(json!({"type":kind,"rows":out}));
     }
-    if kind=="snapshot"&&src==Binance{
-        return book(src,arr(&v,"bids")?,arr(&v,"asks")?,false,false,None,json!({"last":u(&v,"lastUpdateId")?}));
+    if kind=="snapshot"&&matches!(src,Binance|BinanceF){
+        let t=if src==BinanceF&&v.get("E").is_some(){Some(millis(&v,"E")?)}else{None};
+        return book(src,arr(&v,"bids")?,arr(&v,"asks")?,false,false,t,json!({"last":u(&v,"lastUpdateId")?}));
     }
     if kind!="event"{return Err("unexpected normalization record kind".into());}
     match src{
