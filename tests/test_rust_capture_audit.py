@@ -101,6 +101,21 @@ class RustCaptureAuditTests(unittest.TestCase):
         self.assertEqual(r["record_counts"]["raw_trade"],1)
         self.assertTrue(r["accepted_market_present"])
 
+    def test_kraken_trade_batches_and_controls(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="kraken",market="spot",symbol="BTC/USD",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"channel":"ticker","type":"snapshot","data":[{"symbol":"BTC/USD"}]})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"channel":"heartbeat"})
+        rows[4]["raw"]=json.dumps({"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","trade_id":1},{"symbol":"BTC/USD","trade_id":2}]})
+        r=self.run_audit(rows)
+        self.assertEqual(r["record_counts"]["raw_control"],1)
+        self.assertEqual(r["record_counts"]["raw_trade"],1)
+        self.assertTrue(r["accepted_market_present"])
+        rows[4]["raw"]=rows[4]["raw"].replace('"update"','"snapshot"')
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 mod okx;
 mod bybit;
 mod coinbase;
+mod kraken;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -235,10 +236,10 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
     let venue = args.next().unwrap_or_else(|| "binance".into());
-    let symbol = match venue.as_str() { "binance" | "bybit" => "BTCUSDT", "okx" => "BTC-USDT", "coinbase" => "BTC-USD", _ => return Err("unknown venue".into()) };
+    let symbol = match venue.as_str() { "binance" | "bybit" => "BTCUSDT", "okx" => "BTC-USDT", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
@@ -260,6 +261,8 @@ async fn main() -> Result<()> {
                 timeout(limit,bybit::session(&archive,start,id,&mut counts)).await
             } else if venue == "coinbase" {
                 timeout(limit,coinbase::session(&archive,start,id,&mut counts)).await
+            } else if venue == "kraken" {
+                timeout(limit,kraken::session(&archive,start,id,&mut counts)).await
             } else {
                 timeout(limit,binance_session(&client,&archive,start,id,&mut counts)).await
             };

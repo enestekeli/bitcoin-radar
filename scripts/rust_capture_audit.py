@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -111,6 +111,21 @@ def audit(path):
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["venue"] == "kraken":
+                        channel = payload.get("channel")
+                        if payload.get("method") == "subscribe" or channel in ("heartbeat", "status"):
+                            counts["raw_control"] += 1
+                        else:
+                            data = payload.get("data")
+                            require(type(data) is list and bool(data) and all(type(t) is dict and t.get("symbol") == "BTC/USD" for t in data), "invalid Kraken symbol/data")
+                            if channel == "ticker":
+                                require(payload.get("type") in ("snapshot", "update"), "invalid Kraken ticker type")
+                                counts["raw_depth"] += 1
+                            elif channel == "trade":
+                                require(payload.get("type") == "update" and all(integer(t.get("trade_id")) for t in data), "invalid Kraken trade update")
+                                counts["raw_trade"] += 1
+                            else:
+                                raise AuditError("unknown Kraken channel")
                     elif meta["venue"] == "coinbase":
                         kind_cb = payload.get("type")
                         if kind_cb == "subscriptions":
