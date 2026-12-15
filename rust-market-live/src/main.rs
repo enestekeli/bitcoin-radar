@@ -239,14 +239,14 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures|bybit-futures]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
     let venue = args.next().unwrap_or_else(|| "binance".into());
-    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", _ => return Err("unknown venue".into()) };
+    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" | "bybit-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
-    let futures = matches!(venue.as_str(), "binance-futures" | "okx-futures");
+    let futures = matches!(venue.as_str(), "binance-futures" | "okx-futures" | "bybit-futures");
     let market = if futures { "usdt_perpetual" } else { "spot" };
-    let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", _ => venue.as_str() };
+    let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
     let start = Instant::now();
@@ -264,13 +264,15 @@ async fn main() -> Result<()> {
             let outcome = if venue == "okx" {
                 timeout(limit,okx::session(&archive,start,id,&mut counts)).await
             } else if venue == "bybit" {
-                timeout(limit,bybit::session(&archive,start,id,&mut counts)).await
+                timeout(limit,bybit::session(&archive,start,id,&mut counts,false)).await
             } else if venue == "coinbase" {
                 timeout(limit,coinbase::session(&archive,start,id,&mut counts)).await
             } else if venue == "kraken" {
                 timeout(limit,kraken::session(&archive,start,id,&mut counts)).await
             } else if venue == "okx-futures" {
                 timeout(limit,futures_okx::session(&archive,start,id,&mut counts)).await
+            } else if venue == "bybit-futures" {
+                timeout(limit,bybit::session(&archive,start,id,&mut counts,true)).await
             } else if futures {
                 timeout(limit,futures_binance::session(&client,&archive,start,id,&mut counts)).await
             } else {
@@ -293,7 +295,7 @@ async fn main() -> Result<()> {
         }
         let mut summary = json!({"depth":counts.depth,"trade":counts.trade,"old":counts.old,"sessions":counts.sessions,"interruptions":counts.interruptions});
         if futures { summary["mark"] = json!(counts.mark); summary["liquidation"] = json!(counts.liquidation); summary["oi"] = json!(counts.oi); summary["oi_errors"] = json!(counts.oi_errors); }
-        if venue == "okx-futures" { summary["funding"] = json!(counts.funding); summary["index"] = json!(counts.index); }
+        if matches!(venue.as_str(), "okx-futures" | "bybit-futures") { summary["funding"] = json!(counts.funding); summary["index"] = json!(counts.index); }
         archive.record("run_end",0,wall_ms()?,mono_ns(start),&summary.to_string())?;
         Ok(())
     }.await;

@@ -9,11 +9,14 @@ use tokio::time::{timeout,interval,MissedTickBehavior};
 use tokio_tungstenite::{connect_async,tungstenite::Message};
 
 const URL:&str="wss://stream.bybit.com/v5/public/spot";
+const LINEAR_URL:&str="wss://stream.bybit.com/v5/public/linear";
+const TICKER:&str="tickers.BTCUSDT";
+const LIQ:&str="allLiquidation.BTCUSDT";
 const BOOK:&str="orderbook.1.BTCUSDT";
 const TRADES:&str="publicTrade.BTCUSDT";
 const REQ:&str="radar-spot";
 #[derive(Debug,PartialEq,Eq)]
-enum Frame { Ack, Pong, Book, Trades }
+enum Frame { Ack, Pong, Book, Trades, Ticker { snapshot:bool, mark:bool, index:bool, funding:bool, oi:bool }, Liquidations }
 
 #[derive(Deserialize)]
 struct Book { s:String,b:Vec<[String;2]>,a:Vec<[String;2]>,u:u64,seq:u64 }
@@ -33,7 +36,25 @@ fn timestamp(ts:u64,now:u64)->Result<()>{
     if ts>now.saturating_add(5000)||now.saturating_sub(ts)>30000{return Err("Bybit timestamp out of range".into());}
     Ok(())
 }
-fn decode(raw:&str,now:u64)->Result<Frame>{
+fn decimal(s:&str,signed:bool)->Result<()> {
+    if s.len()>128{return Err("Bybit decimal too long".into());}
+    let s=if signed{s.strip_prefix('-').unwrap_or(s)}else{s};
+    let (a,b)=s.split_once('.').map_or((s,None),|(a,b)|(a,Some(b)));
+    if a.is_empty()||!a.bytes().all(|x|x.is_ascii_digit())||b.is_some_and(|x|x.is_empty()||!x.bytes().all(|c|c.is_ascii_digit())){
+        return Err("invalid Bybit exact decimal".into());
+    }
+    Ok(())
+}
+fn text<'a>(v:&'a Value,k:&str)->Result<&'a str>{
+    v.get(k).and_then(Value::as_str).ok_or_else(||format!("invalid Bybit {k}").into())
+}
+fn uint(v:&Value)->Result<u64>{
+    if let Some(n)=v.as_u64(){return Ok(n);}
+    let s=v.as_str().ok_or("invalid Bybit timestamp type")?;
+    if s.is_empty()||!s.bytes().all(|b|b.is_ascii_digit()){return Err("invalid Bybit timestamp".into());}
+    Ok(s.parse()?)
+}
+fn decode_mode(raw:&str,now:u64,linear:bool)->Result<Frame>{
     if raw.len()>MAX_FRAME{return Err("Bybit frame too large".into());}
     let v:Value=serde_json::from_str(raw)?;
     if let Some(op)=v.get("op"){
@@ -46,10 +67,41 @@ fn decode(raw:&str,now:u64)->Result<Frame>{
             _=>Err("Bybit control or subscription error".into()),
         };
     }
-    if v.get("type").and_then(Value::as_str)!=Some("snapshot"){return Err("expected Bybit snapshot frame".into());}
-    timestamp(v.get("ts").and_then(Value::as_u64).ok_or("missing Bybit ts")?,now)?;
+    let kind=text(&v,"type")?;
+    let topic=text(&v,"topic")?;
+    if kind!="snapshot"&&!(linear&&topic==TICKER&&kind=="delta"){return Err("unexpected Bybit frame type".into());}
+    timestamp(uint(v.get("ts").ok_or("missing Bybit ts")?)?,now)?;
     let data=v.get("data").ok_or("missing Bybit data")?;
     match v.get("topic").and_then(Value::as_str){
+        Some(TICKER) if linear=>{
+            if text(data,"symbol")?!="BTCUSDT"{return Err("wrong Bybit ticker symbol".into());}
+            let snapshot=kind=="snapshot";
+            for k in ["markPrice","indexPrice","fundingRate","openInterest","openInterestValue","nextFundingTime"]{
+                if snapshot&&data.get(k).is_none(){return Err("incomplete Bybit ticker snapshot".into());}
+            }
+            for k in ["markPrice","indexPrice"]{
+                if data.get(k).is_some(){positive(text(data,k)?)?;}
+            }
+            for k in ["openInterest","openInterestValue","singleOpenInterest","singleOpenInterestValue"]{
+                if data.get(k).is_some(){decimal(text(data,k)?,false)?;}
+            }
+            if data.get("fundingRate").is_some(){decimal(text(data,"fundingRate")?,true)?;}
+            if let Some(t)=data.get("nextFundingTime"){if uint(t)?==0{return Err("invalid next funding time".into());}}
+            Ok(Frame::Ticker{snapshot,mark:data.get("markPrice").is_some(),index:data.get("indexPrice").is_some(),
+                funding:data.get("fundingRate").is_some(),oi:data.get("openInterest").is_some()})
+        }
+        Some(LIQ) if linear=>{
+            let rows=data.as_array().ok_or("invalid liquidation batch")?;
+            if rows.is_empty()||rows.len()>4096{return Err("invalid liquidation batch size".into());}
+            for r in rows{
+                if text(r,"s")?!="BTCUSDT"||!matches!(text(r,"S")?,"Buy"|"Sell"){
+                    return Err("invalid liquidation position side".into());
+                }
+                timestamp(uint(r.get("T").ok_or("missing liquidation time")?)?,now)?;
+                positive(text(r,"v")?)?;positive(text(r,"p")?)?;
+            }
+            Ok(Frame::Liquidations)
+        }
         Some(BOOK)=>{
             let b:Book=serde_json::from_value(data.clone())?;
             if b.s!="BTCUSDT"||b.b.len()!=1||b.a.len()!=1||b.u==0||b.seq==0{
@@ -81,15 +133,21 @@ fn decode(raw:&str,now:u64)->Result<Frame>{
     }
 }
 
-pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Counts)->Result<()>{
-    let (mut ws,_)=timeout(Duration::from_secs(10),connect_async(URL)).await??;
-    let sub=json!({"op":"subscribe","req_id":REQ,"args":[BOOK,TRADES]}).to_string();
+#[cfg(test)]
+fn decode(raw:&str,now:u64)->Result<Frame>{decode_mode(raw,now,false)}
+
+pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Counts,linear:bool)->Result<()>{
+    let (mut ws,_)=timeout(Duration::from_secs(10),connect_async(if linear{LINEAR_URL}else{URL})).await??;
+    let mut topics=vec![BOOK,TRADES];
+    if linear{topics.extend([TICKER,LIQ]);}
+    let sub=json!({"op":"subscribe","req_id":REQ,"args":topics}).to_string();
     timeout(Duration::from_secs(5),ws.send(Message::Text(sub.into()))).await??;
     let began=Instant::now();
     let mut heartbeat=interval(Duration::from_secs(20));
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     heartbeat.tick().await;
     let mut ack=false;
+    let mut ticker_ready=false;
     let mut ping:Option<Instant>=None;
     let mut last_wall=None;
     let mut last_message=Instant::now();
@@ -117,11 +175,18 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
                     Message::Text(raw)=>{
                         if raw.len()>MAX_FRAME{return Err("Bybit frame too large".into());}
                         archive.record("event",id,wall,mono,raw.as_str())?;
-                        match decode(raw.as_str(),wall)?{
+                        match decode_mode(raw.as_str(),wall,linear)?{
                             Frame::Ack=>ack=true,
                             Frame::Pong=>ping=None,
                             Frame::Book if ack=>counts.depth+=1,
                             Frame::Trades if ack=>counts.trade+=1,
+                            Frame::Ticker{snapshot,mark,index,funding,oi} if ack=>{
+                                if !snapshot&&!ticker_ready{return Err("Bybit ticker delta before snapshot".into());}
+                                ticker_ready=true;
+                                counts.mark+=u64::from(mark);counts.index+=u64::from(index);
+                                counts.funding+=u64::from(funding);counts.oi+=u64::from(oi);
+                            }
+                            Frame::Liquidations if ack=>counts.liquidation+=1,
                             _=>return Err("Bybit data before ack".into()),
                         }
                     }
@@ -154,6 +219,21 @@ mod tests{
         let mut v:Value=serde_json::from_str(T).unwrap();
         let row=v["data"][0].clone();v["data"].as_array_mut().unwrap().push(row);
         assert!(decode(&v.to_string(),1000).is_err());
+    }
+    #[test] fn linear_snapshot_and_partial_delta(){
+        let t=r#"{"topic":"tickers.BTCUSDT","type":"snapshot","ts":1000,"data":{"symbol":"BTCUSDT","markPrice":"100","indexPrice":"99","fundingRate":"-0.000000000123","openInterest":"1000.123456789","openInterestValue":"100000","nextFundingTime":"2000"}}"#;
+        assert_eq!(decode_mode(t,1000,true).unwrap(),Frame::Ticker{snapshot:true,mark:true,index:true,funding:true,oi:true});
+        assert!(decode(t,1000).is_err());
+        let delta=r#"{"topic":"tickers.BTCUSDT","type":"delta","ts":1000,"data":{"symbol":"BTCUSDT","openInterest":"123.45"}}"#;
+        assert_eq!(decode_mode(delta,1000,true).unwrap(),Frame::Ticker{snapshot:false,mark:false,index:false,funding:false,oi:true});
+        assert!(decode_mode(&delta.replace("delta","snapshot"),1000,true).is_err());
+        assert!(decode_mode(&t.replace("-0.000000000123","NaN"),1000,true).is_err());
+    }
+    #[test] fn linear_liquidation(){
+        let l=r#"{"topic":"allLiquidation.BTCUSDT","type":"snapshot","ts":1000,"data":[{"T":999,"s":"BTCUSDT","S":"Buy","v":"0.1","p":"100"}]}"#;
+        assert_eq!(decode_mode(l,1000,true).unwrap(),Frame::Liquidations);
+        assert!(decode(l,1000).is_err());
+        assert!(decode_mode(&l.replace("Buy","long"),1000,true).is_err());
     }
     #[test] fn controls(){
         assert_eq!(decode(r#"{"op":"subscribe","req_id":"radar-spot","success":true}"#,0).unwrap(),Frame::Ack);

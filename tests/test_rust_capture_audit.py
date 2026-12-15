@@ -175,6 +175,28 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_bybit_perpetual_partial_ticker_and_liquidation(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="bybit",market="usdt_perpetual",symbol="BTCUSDT",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"topic":"orderbook.1.BTCUSDT","type":"snapshot","data":{"s":"BTCUSDT"}})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"topic":"tickers.BTCUSDT","type":"snapshot","data":{"symbol":"BTCUSDT","markPrice":"100","indexPrice":"99","fundingRate":"0.001","openInterest":"20"}})
+        rows[4]["raw"]=json.dumps({"topic":"publicTrade.BTCUSDT","type":"snapshot","data":[{"s":"BTCUSDT"}]})
+        rows[5:5]=[dict(rows[4],raw=json.dumps({"topic":"tickers.BTCUSDT","type":"delta","data":{"symbol":"BTCUSDT","openInterest":"21"}})),
+                   dict(rows[4],raw=json.dumps({"topic":"allLiquidation.BTCUSDT","type":"snapshot","data":[{"s":"BTCUSDT"}]}))]
+        for i,r in enumerate(rows):
+            r.update(seq=i,receipt_mono_ns=i,receipt_wall_ms=1000+i)
+        summary=dict(depth=1,trade=1,old=0,sessions=1,interruptions=0,mark=1,liquidation=1,oi=2,oi_errors=0,funding=1,index=1)
+        rows[-1]["raw"]=json.dumps(summary)
+        report=self.run_audit(rows)
+        self.assertEqual(report["record_counts"]["raw_mark"],1)
+        self.assertEqual(report["record_counts"]["raw_oi"],2)
+        self.assertTrue(report["accepted_market_present"])
+        summary["mark"]=2
+        rows[-1]["raw"]=json.dumps(summary)
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()
