@@ -212,6 +212,23 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_deribit_catalog_summary_and_oi_delay(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="deribit",market="btc_settled_options",symbol="BTC",requested_seconds=60))
+        name="BTC-25DEC26-100000-C"
+        rows[2].update(kind="option_catalog",raw=json.dumps(dict(jsonrpc="2.0",result=[dict(instrument_name=name,base_currency="BTC",settlement_currency="BTC",kind="option",expiration_timestamp=2000)])))
+        rows[3].update(kind="option_chain",raw=json.dumps(dict(jsonrpc="2.0",result=[dict(instrument_name=name,base_currency="BTC",mark_price=0.1,mark_iv=40,open_interest=123)])))
+        del rows[4]
+        for i,r in enumerate(rows):
+            r.update(seq=i,receipt_mono_ns=i,receipt_wall_ms=1000+i)
+        summary=dict(depth=0,trade=0,old=0,sessions=1,interruptions=0,option_catalog=1,option_chain=1,option_rows=1,oi_delay_seconds=28800)
+        rows[-1]["raw"]=json.dumps(summary)
+        self.assertTrue(self.run_audit(rows)["accepted_market_present"])
+        summary["oi_delay_seconds"]=0
+        rows[-1]["raw"]=json.dumps(summary)
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()

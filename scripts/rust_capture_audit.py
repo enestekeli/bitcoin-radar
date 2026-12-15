@@ -52,6 +52,7 @@ def audit(path):
     snapshot = False
     final = None
     meta = None
+    option_known = set()
     total_bytes = 0
     seq = 0
     with Path(path).open("rb") as file:
@@ -80,7 +81,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("hyperliquid", "usdc_collateral_perpetual", "BTC"), ("bybit", "usdt_perpetual", "BTCUSDT"), ("okx", "usdt_perpetual", "BTC-USDT-SWAP"), ("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("deribit", "btc_settled_options", "BTC"), ("hyperliquid", "usdc_collateral_perpetual", "BTC"), ("bybit", "usdt_perpetual", "BTCUSDT"), ("okx", "usdt_perpetual", "BTC-USDT-SWAP"), ("binance", "usdt_perpetual", "BTCUSDT"), ("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"), ("coinbase", "spot", "BTC-USD"), ("kraken", "spot", "BTC/USD"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -90,10 +91,37 @@ def audit(path):
                 require(not active and sid == session + 1 and raw == "", "invalid session begin")
                 session = sid
                 active, snapshot = True, False
+                option_known.clear()
             elif kind in ("session_end", "session_error"):
                 require(active and sid == session, "invalid session terminal")
                 require(raw == ("time limit" if kind == "session_end" else "interrupted"), "invalid terminal reason")
                 active = False
+            elif kind in ("option_catalog", "option_chain"):
+                require(active and sid == session and meta["venue"] == "deribit", "option record outside Deribit session")
+                try:
+                    payload = parse(raw)
+                    require(type(payload) is dict and payload.get("jsonrpc") == "2.0" and "error" not in payload, "invalid Deribit RPC")
+                    data = payload.get("result")
+                    require(type(data) is list and 0 < len(data) <= 20000, "invalid Deribit rows")
+                    names = set()
+                    for d in data:
+                        require(type(d) is dict, "invalid option row")
+                        name = d.get("instrument_name")
+                        require(type(name) is str and name.startswith("BTC-") and name.endswith(("-C", "-P")) and name not in names, "invalid option name")
+                        require(d.get("base_currency") == "BTC", "wrong option base")
+                        if kind == "option_catalog":
+                            require(d.get("kind") == "option" and d.get("settlement_currency") == "BTC" and integer(d.get("expiration_timestamp")), "invalid option metadata")
+                        else:
+                            require(name in option_known and all(k in d for k in ("mark_price","mark_iv","open_interest")), "unmatched option summary")
+                        names.add(name)
+                    if kind == "option_catalog":
+                        option_known = names
+                        counts["raw_option_catalog"] += 1
+                    else:
+                        counts["raw_option_chain"] += 1
+                        counts["raw_option_rows"] += len(names)
+                except (ValueError, TypeError, RecursionError):
+                    counts["malformed_payload"] += 1
             elif kind in ("oi", "oi_error"):
                 require(active and sid == session and meta["market"] == "usdt_perpetual" and meta["venue"] == "binance", "OI outside Binance futures session")
                 if kind == "oi_error":
@@ -264,7 +292,9 @@ def audit(path):
                 require(not active and sid == 0, "run ended with active session")
                 summary = parse(raw)
                 expected = {"depth", "trade", "old", "sessions", "interruptions"}
-                if meta["market"] != "spot":
+                if meta["venue"] == "deribit":
+                    expected |= {"option_catalog","option_chain","option_rows","oi_delay_seconds"}
+                elif meta["market"] != "spot":
                     expected |= {"mark", "liquidation"}
                     if type(summary) is dict and ("oi" in summary or "oi_errors" in summary):
                         expected |= {"oi", "oi_errors"}
@@ -277,7 +307,9 @@ def audit(path):
                 require(summary["depth"] <= counts["raw_depth"] and summary["trade"] <= counts["raw_trade"]
                         and summary["depth"] + summary["trade"] + summary["old"] <= counts["raw_depth"] + counts["raw_trade"],
                         "accepted counters exceed archived input")
-                if meta["market"] != "spot":
+                if meta["venue"] == "deribit":
+                    require(summary["oi_delay_seconds"] == 28800 and summary["option_catalog"] <= counts["raw_option_catalog"] and summary["option_chain"] <= counts["raw_option_chain"] and summary["option_rows"] <= counts["raw_option_rows"], "option summary mismatch")
+                elif meta["market"] != "spot":
                     require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] , "futures counters exceed archived input")
                     if meta["venue"] in ("okx", "bybit", "hyperliquid"):
                         require(summary["funding"] <= counts["raw_funding"] and summary["index"] <= counts["raw_index"], "perpetual funding/index summary mismatch")
@@ -291,10 +323,11 @@ def audit(path):
             else:
                 raise AuditError("unknown record kind")
     require(meta is not None and final is not None, "incomplete capture: missing run marker")
+    present = (final["option_catalog"] > 0 and final["option_chain"] > 0 and final["option_rows"] > 0) if meta["venue"] == "deribit" else ((final.get("mark", 0) > 0 and ("oi" not in final or final["depth"] > 0) if meta["market"] != "spot" else final["depth"] > 0) and final["trade"] > 0)
     return {"sha256": sha.hexdigest(), "bytes": total_bytes, "records": seq,
             "format": 2, "metadata": meta, "record_counts": dict(counts), "collector_summary": final,
             "wall_clock_backsteps": wall_backsteps, "observed_seconds": (last_mono-start_mono)/1e9,
-            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 and ("oi" not in final or final["depth"] > 0) if meta["market"] != "spot" else final["depth"] > 0) and final["trade"] > 0,
+            "structural_complete": True, "accepted_market_present": present,
             "scope": "structural audit only; no independent accepted-event replay, exchange completeness or latency proof"}
 
 

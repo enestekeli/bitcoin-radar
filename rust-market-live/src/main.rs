@@ -7,6 +7,7 @@ mod kraken;
 mod futures_binance;
 mod futures_okx;
 mod hyperliquid;
+mod deribit;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -131,7 +132,7 @@ impl Archive {
 #[derive(Default, Debug)]
 struct Counts {
     depth: u64, trade: u64, old: u64, sessions: u64, interruptions: u64,
-    mark: u64, liquidation: u64, oi: u64, oi_errors: u64, funding: u64, index: u64,
+    mark: u64, liquidation: u64, oi: u64, oi_errors: u64, option_catalog: u64, option_chain: u64, option_rows: u64, funding: u64, index: u64,
 }
 
 async fn snapshot(client: &reqwest::Client) -> Result<String> {
@@ -240,14 +241,15 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures|bybit-futures|hyperliquid]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit|coinbase|kraken|binance-futures|okx-futures|bybit-futures|hyperliquid|deribit-options]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
     let venue = args.next().unwrap_or_else(|| "binance".into());
-    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" | "bybit-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", "hyperliquid" => "BTC", _ => return Err("unknown venue".into()) };
+    let symbol = match venue.as_str() { "binance" | "bybit" | "binance-futures" | "bybit-futures" => "BTCUSDT", "okx" => "BTC-USDT", "okx-futures" => "BTC-USDT-SWAP", "coinbase" => "BTC-USD", "kraken" => "BTC/USD", "hyperliquid" | "deribit-options" => "BTC", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
     let futures = matches!(venue.as_str(), "binance-futures" | "okx-futures" | "bybit-futures" | "hyperliquid");
-    let market = if venue == "hyperliquid" { "usdc_collateral_perpetual" } else if futures { "usdt_perpetual" } else { "spot" };
-    let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", _ => venue.as_str() };
+    let options = venue == "deribit-options";
+    let market = if options { "btc_settled_options" } else if venue == "hyperliquid" { "usdc_collateral_perpetual" } else if futures { "usdt_perpetual" } else { "spot" };
+    let source = match venue.as_str() { "binance-futures" => "binance", "okx-futures" => "okx", "bybit-futures" => "bybit", "deribit-options" => "deribit", _ => venue.as_str() };
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
     let start = Instant::now();
@@ -276,6 +278,8 @@ async fn main() -> Result<()> {
                 timeout(limit,bybit::session(&archive,start,id,&mut counts,true)).await
             } else if venue == "hyperliquid" {
                 timeout(limit,hyperliquid::session(&archive,start,id,&mut counts)).await
+            } else if options {
+                timeout(limit,deribit::session(&client,&archive,start,id,&mut counts)).await
             } else if futures {
                 timeout(limit,futures_binance::session(&client,&archive,start,id,&mut counts)).await
             } else {
@@ -299,6 +303,7 @@ async fn main() -> Result<()> {
         let mut summary = json!({"depth":counts.depth,"trade":counts.trade,"old":counts.old,"sessions":counts.sessions,"interruptions":counts.interruptions});
         if futures { summary["mark"] = json!(counts.mark); summary["liquidation"] = json!(counts.liquidation); summary["oi"] = json!(counts.oi); summary["oi_errors"] = json!(counts.oi_errors); }
         if matches!(venue.as_str(), "okx-futures" | "bybit-futures" | "hyperliquid") { summary["funding"] = json!(counts.funding); summary["index"] = json!(counts.index); }
+        if options { summary["option_catalog"] = json!(counts.option_catalog); summary["option_chain"] = json!(counts.option_chain); summary["option_rows"] = json!(counts.option_rows); summary["oi_delay_seconds"] = json!(28800); }
         archive.record("run_end",0,wall_ms()?,mono_ns(start),&summary.to_string())?;
         Ok(())
     }.await;
@@ -306,7 +311,7 @@ async fn main() -> Result<()> {
     let bytes = writer.join().map_err(|_| "archive writer panicked")??;
     println!("capture bytes={bytes} counts={counts:?}");
     result?;
-    if (if futures { counts.mark == 0 || counts.depth == 0 } else { counts.depth == 0 }) || counts.trade == 0 { return Err("insufficient accepted market events".into()); }
+    if if options { counts.option_catalog == 0 || counts.option_chain == 0 || counts.option_rows == 0 } else { (if futures { counts.mark == 0 || counts.depth == 0 } else { counts.depth == 0 }) || counts.trade == 0 } { return Err("insufficient accepted market events".into()); }
     // A successful bounded capture is not proof of complete coverage.
     Ok(())
 }
