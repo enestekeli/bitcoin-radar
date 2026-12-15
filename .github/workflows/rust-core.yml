@@ -3,10 +3,14 @@ on:
   push:
     paths:
       - 'rust-market-core/**'
+      - 'scripts/rust_book_parity.py'
+      - 'orderbook.py'
       - '.github/workflows/rust-core.yml'
   pull_request:
     paths:
       - 'rust-market-core/**'
+      - 'scripts/rust_book_parity.py'
+      - 'orderbook.py'
       - '.github/workflows/rust-core.yml'
 permissions:
   contents: read
@@ -15,13 +19,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            binary: rust-market-core/target/release/book_replay
+          - os: windows-latest
+            binary: rust-market-core/target/release/book_replay.exe
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: rust-market-core
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: rustup update stable
-      - run: cargo +stable test --locked
-      - run: cargo +stable test --locked --release
+      - run: cargo +stable test --locked --manifest-path rust-market-core/Cargo.toml
+      - run: cargo +stable test --locked --release --manifest-path rust-market-core/Cargo.toml
+      - run: cargo +stable build --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_replay
+      - run: python scripts/rust_book_parity.py --binary ${{ matrix.binary }}
