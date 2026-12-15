@@ -1,0 +1,31 @@
+name: Rust live collector pilot
+on:
+  push:
+    paths:
+      - 'rust-market-live/**'
+      - 'rust-market-core/**'
+      - '.github/workflows/rust-live.yml'
+  pull_request:
+    paths:
+      - 'rust-market-live/**'
+      - 'rust-market-core/**'
+      - '.github/workflows/rust-live.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo +stable generate-lockfile --manifest-path rust-market-live/Cargo.toml
+      - run: cargo +stable test --locked --manifest-path rust-market-live/Cargo.toml
+      - run: cargo +stable build --locked --release --manifest-path rust-market-live/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-lock-${{ matrix.os }}
+          path: rust-market-live/Cargo.lock

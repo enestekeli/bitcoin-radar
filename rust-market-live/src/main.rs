@@ -1,0 +1,315 @@
+//! Opt-in bounded public Binance spot capture. No keys, orders or Python integration.
+#![forbid(unsafe_code)]
+use futures_util::{SinkExt, StreamExt};
+use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
+use serde::Deserialize;
+use serde_json::json;
+use std::{fs::OpenOptions, io::{BufWriter, Write}, path::Path, sync::{mpsc, Arc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use tokio::time::{sleep, timeout};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const WS: &str = "wss://data-stream.binance.vision/stream?streams=btcusdt@depth@100ms/btcusdt@aggTrade";
+const SNAP: &str = "https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=5000";
+const MAX_FRAME: usize = 1024 * 1024;
+const MAX_SNAPSHOT: usize = 4 * 1024 * 1024;
+const MAX_BUFFER: usize = 2000;
+const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
+const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+struct Snapshot {
+    #[serde(rename = "lastUpdateId")]
+    id: u64,
+    bids: Vec<[String; 2]>,
+    asks: Vec<[String; 2]>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Envelope { stream: String, data: Event }
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "e")]
+enum Event {
+    #[serde(rename = "depthUpdate")]
+    Depth {
+        #[serde(rename = "s")] symbol: String,
+        #[serde(rename = "U")] first: u64,
+        #[serde(rename = "u")] last: u64,
+        #[serde(rename = "E")] event_ms: u64,
+        #[serde(rename = "b")] bids: Vec<[String; 2]>,
+        #[serde(rename = "a")] asks: Vec<[String; 2]>,
+    },
+    #[serde(rename = "aggTrade")]
+    Trade {
+        #[serde(rename = "s")] symbol: String,
+        #[serde(rename = "a")] id: u64,
+        #[serde(rename = "E")] event_ms: u64,
+        #[serde(rename = "T")] trade_ms: u64,
+        #[serde(rename = "p")] price: String,
+        #[serde(rename = "q")] qty: String,
+        #[serde(rename = "m")] maker: bool,
+    },
+}
+
+fn decode(raw: &str) -> Result<Event> {
+    if raw.len() > MAX_FRAME { return Err("frame too large".into()); }
+    let envelope: Envelope = serde_json::from_str(raw)?;
+    match (&envelope.stream[..], &envelope.data) {
+        ("btcusdt@depth@100ms", Event::Depth { symbol, .. })
+        | ("btcusdt@aggTrade", Event::Trade { symbol, .. }) if symbol == "BTCUSDT" => Ok(envelope.data),
+        _ => Err("unexpected stream or symbol".into()),
+    }
+}
+
+fn wall_ms() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?)
+}
+fn mono_ns(start: Instant) -> u64 {
+    start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+}
+fn rows(v: &[[String; 2]]) -> Vec<(&str, &str)> {
+    v.iter().map(|r| (r[0].as_str(), r[1].as_str())).collect()
+}
+
+struct Archive {
+    tx: mpsc::SyncSender<String>,
+    failed: Arc<AtomicBool>,
+}
+impl Archive {
+    fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
+        let file = OpenOptions::new().create_new(true).write(true).open(path)?;
+        // Queue count and per-record size are bounded; never wait for disk.
+        let (tx, rx) = mpsc::sync_channel::<String>(64);
+        let failed = Arc::new(AtomicBool::new(false));
+        let flag = failed.clone();
+        let writer = thread::spawn(move || {
+            let result = (|| {
+                let mut out = BufWriter::new(file);
+                let mut written = 0u64;
+                for line in rx {
+                    let size = line.len() as u64 + 1;
+                    if size > ARCHIVE_LIMIT - written {
+                        return Err(std::io::Error::other("archive byte limit reached"));
+                    }
+                    out.write_all(line.as_bytes())?;
+                    out.write_all(b"\n")?;
+                    written += size;
+                }
+                out.flush()?;
+                out.get_ref().sync_all()?;
+                Ok(written)
+            })();
+            if result.is_err() { flag.store(true, Ordering::Release); }
+            result
+        });
+        Ok((Self { tx, failed }, writer))
+    }
+
+    fn record(&self, kind: &str, session: u64, wall: u64, mono: u64, raw: &str) -> Result<()> {
+        if self.failed.load(Ordering::Acquire) { return Err("archive writer failed".into()); }
+        let line = serde_json::to_string(&json!({"kind":kind,"session":session,
+            "receipt_wall_ms":wall,"receipt_mono_ns":mono,"raw":raw}))?;
+        // Escaping can expand the original payload. Cap serialized records too.
+        if line.len() > 8 * 1024 * 1024 { return Err("archive record too large".into()); }
+        self.tx.try_send(line).map_err(|_| "archive queue full or disconnected")?;
+        Ok(())
+    }
+}
+
+#[derive(Default, Debug)]
+struct Counts {
+    depth: u64, trade: u64, old: u64, sessions: u64, interruptions: u64,
+}
+
+async fn snapshot(client: &reqwest::Client) -> Result<String> {
+    let mut response = client.get(SNAP).send().await?.error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > MAX_SNAPSHOT - bytes.len() { return Err("snapshot too large".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+fn apply_depth(book: &mut TimedBook, event: Event, mono: u64, counts: &mut Counts) -> Result<()> {
+    if let Event::Depth { symbol, first, last, event_ms: _, bids, asks } = event {
+        match book.apply(&symbol, first, last, &rows(&bids), &rows(&asks), mono)
+            .map_err(|e| format!("book rejected: {e:?}"))? {
+            Apply::Accepted => counts.depth += 1,
+            Apply::Old => counts.old += 1,
+        }
+        Ok(())
+    } else { Err("not depth".into()) }
+}
+
+async fn session(client: &reqwest::Client, archive: &Archive, start: Instant,
+    session_id: u64, counts: &mut Counts) -> Result<()> {
+    let (mut ws, _) = timeout(Duration::from_secs(10), connect_async(WS)).await??;
+    let mut request = Box::pin(timeout(Duration::from_secs(15), snapshot(client)));
+    let mut book = TimedBook::new(20_000);
+    let mut flow = TradeFlow::new(100_000);
+    let mut pending: Vec<(Event, u64)> = Vec::new();
+    let mut pending_bytes = 0usize;
+    let mut loaded = false;
+    let mut last_wall = None;
+    let mut report = Instant::now();
+    loop {
+        tokio::select! {
+            response = &mut request, if !loaded => {
+                let raw = response??;
+                archive.record("snapshot",session_id,wall_ms()?,mono_ns(start),&raw)?;
+                let snap: Snapshot = serde_json::from_str(&raw)?;
+                book.snapshot(snap.id,&rows(&snap.bids),&rows(&snap.asks))
+                    .map_err(|e| format!("snapshot rejected: {e:?}"))?;
+                for (event, mono) in pending.drain(..) {
+                    apply_depth(&mut book,event,mono,counts)?;
+                }
+                pending_bytes = 0;
+                loaded = true;
+            }
+            message = timeout(Duration::from_secs(5),ws.next()) => {
+                let message = message?.ok_or("stream ended")??;
+                let mono = mono_ns(start);
+                let wall = wall_ms()?;
+                if last_wall.is_some_and(|prev| wall < prev) { return Err("wall clock backstep".into()); }
+                last_wall = Some(wall);
+                match message {
+                    Message::Text(raw) => {
+                        if raw.len() > MAX_FRAME { return Err("frame too large".into()); }
+                        archive.record("event",session_id,wall,mono,raw.as_str())?;
+                        let event = decode(raw.as_str())?;
+                        match event {
+                            Event::Depth { event_ms, .. } => {
+                                // Exchange time is captured separately in the raw payload;
+                                // this is a coarse clock/skew sanity gate, not network latency.
+                                if event_ms > wall.saturating_add(5_000) || wall.saturating_sub(event_ms) > 30_000 {
+                                    return Err("depth exchange timestamp out of range".into());
+                                }
+                                if loaded { apply_depth(&mut book,event,mono,counts)?; }
+                                else {
+                                    if pending.len() >= MAX_BUFFER || raw.len() > MAX_BUFFER_BYTES-pending_bytes {
+                                        return Err("snapshot bootstrap buffer overflow".into());
+                                    }
+                                    pending_bytes += raw.len();
+                                    pending.push((event,mono));
+                                }
+                            }
+                            Event::Trade { symbol,id,event_ms,trade_ms,price,qty,maker } => {
+                                if event_ms > wall.saturating_add(5_000) || wall.saturating_sub(event_ms) > 30_000 {
+                                    return Err("trade event timestamp out of range".into());
+                                }
+                                let trade = Trade { symbol:&symbol,kind:"aggTrade",id,exchange_ms:trade_ms,
+                                    price:&price,qty:&qty,buyer_is_maker:maker };
+                                match flow.apply(trade,wall).map_err(|e| format!("trade rejected: {e:?}"))? {
+                                    TradeApply::Accepted => counts.trade += 1,
+                                    TradeApply::Old => counts.old += 1,
+                                }
+                            }
+                        }
+                        if report.elapsed() >= Duration::from_secs(1) {
+                            let b = book.metrics(mono_ns(start),2_000_000_000,20).ok();
+                            let f = flow.metrics(wall_ms()?).ok();
+                            println!("session={session_id} depth={} trades={} book_fresh={} band_covered={} flow_fresh={}",
+                                counts.depth,counts.trade,b.is_some(),b.is_some_and(|m|m.band_covered),f.is_some());
+                            report = Instant::now();
+                        }
+                    }
+                    Message::Ping(_) => { timeout(Duration::from_secs(2),ws.flush()).await??; }
+                    Message::Pong(_) => {}
+                    Message::Close(_) => return Err("peer closed".into()),
+                    _ => return Err("unexpected websocket frame".into()),
+                }
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600]")?;
+    let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
+    if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
+    let (archive, writer) = Archive::open(Path::new(&path))?;
+    let start = Instant::now();
+    let duration = Duration::from_secs(seconds);
+    let mut counts = Counts::default();
+    let result: Result<()> = async {
+        while start.elapsed() < duration {
+            counts.sessions += 1;
+            let id = counts.sessions;
+            archive.record("session_begin",id,wall_ms()?,mono_ns(start),"")?;
+            let remaining = duration.saturating_sub(start.elapsed());
+            // Periodic resnapshot via new session; never carry state across sessions.
+            let limit = remaining.min(Duration::from_secs(1800));
+            match timeout(limit,session(&client,&archive,start,id,&mut counts)).await {
+                Ok(Ok(())) => return Err("unexpected session completion".into()),
+                Ok(Err(err)) => {
+                    counts.interruptions += 1;
+                    eprintln!("session {id} interrupted: {err}");
+                    archive.record("session_error",id,wall_ms()?,mono_ns(start),"interrupted")?;
+                    if archive.failed.load(Ordering::Acquire) { return Err("archive failed".into()); }
+                    // A full queue must be fatal rather than continuing with missing raw frames.
+                    if err.to_string().starts_with("archive ") { return Err(err); }
+                    sleep(Duration::from_secs(2).min(duration.saturating_sub(start.elapsed()))).await;
+                }
+                Err(_) => {
+                    archive.record("session_end",id,wall_ms()?,mono_ns(start),"time limit")?;
+                }
+            }
+        }
+        Ok(())
+    }.await;
+    drop(archive);
+    let bytes = writer.join().map_err(|_| "archive writer panicked")??;
+    println!("capture bytes={bytes} counts={counts:?}");
+    result?;
+    if counts.depth == 0 || counts.trade == 0 { return Err("insufficient accepted market events".into()); }
+    // A successful bounded capture is not proof of complete coverage.
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_stream_and_event_shapes() {
+        let d = r#"{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","s":"BTCUSDT","E":1,"U":1,"u":2,"b":[["99","1"]],"a":[]}}"#;
+        assert!(matches!(decode(d).unwrap(),Event::Depth{last:2,..}));
+        assert!(decode(&d.replace("BTCUSDT","ETHUSDT")).is_err());
+        assert!(decode(&d.replace("btcusdt@depth@100ms","btcusdt@aggTrade")).is_err());
+        assert!(decode(&d.replace("[\"99\",\"1\"]","[\"99\"]")).is_err());
+        let t = r#"{"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","s":"BTCUSDT","a":1,"E":1,"T":1,"p":"100","q":"0.1","m":true}}"#;
+        assert!(matches!(decode(t).unwrap(),Event::Trade{maker:true,..}));
+        assert!(decode(&t.replace("true","1")).is_err());
+        assert!(decode(&" ".repeat(MAX_FRAME+1)).is_err());
+    }
+    #[test]
+    fn buffered_depth_bridge_and_gap() {
+        let mut book=TimedBook::new(10);
+        let mut counts=Counts::default();
+        book.snapshot(10,&[("99","1")],&[("101","1")]).unwrap();
+        let event=|first,last|Event::Depth{symbol:"BTCUSDT".into(),first,last,event_ms:1,bids:vec![],asks:vec![]};
+        apply_depth(&mut book,event(9,10),1,&mut counts).unwrap();
+        apply_depth(&mut book,event(10,11),2,&mut counts).unwrap();
+        assert_eq!((counts.old,counts.depth),(1,1));
+        assert!(apply_depth(&mut book,event(13,13),3,&mut counts).is_err());
+        assert!(book.book().last_id().is_none());
+    }
+    #[test]
+    fn archive_preserves_raw_and_refuses_overwrite() {
+        let path=std::env::temp_dir().join(format!("radar-live-{}-{}.jsonl",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let (a,w)=Archive::open(&path).unwrap();
+        let raw="{\"p\":\"0.00000001\"}";
+        a.record("event",1,2,3,raw).unwrap();
+        drop(a);
+        assert!(w.join().unwrap().unwrap()>0);
+        let line=std::fs::read_to_string(&path).unwrap();
+        let value:serde_json::Value=serde_json::from_str(&line).unwrap();
+        assert_eq!(value["raw"].as_str(),Some(raw));
+        assert!(Archive::open(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+}
