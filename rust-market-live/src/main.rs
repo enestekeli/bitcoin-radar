@@ -11,6 +11,7 @@ mod deribit;
 mod supervisor;
 mod normalize;
 mod data_quality;
+mod cross_venue;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -257,6 +258,12 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--cross-venue" {
+        let dir=args.next().ok_or("missing multi capture directory")?;
+        let output=args.next().ok_or("missing new cross-venue report")?;
+        if args.next().is_some(){return Err("unexpected cross-venue argument".into());}
+        return cross_venue::run(Path::new(&dir),Path::new(&output));
+    }
     if path == "--quality" {
         let input=args.next().ok_or("missing normalized input")?;
         let output=args.next().ok_or("missing new quality report")?;

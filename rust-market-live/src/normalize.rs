@@ -5,9 +5,9 @@ use std::{fs::{File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},pa
 const LIMIT:usize=8*1024*1024+1;
 const OUTPUT_LIMIT:u64=2*1024*1024*1024;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Source { Binance, BinanceF, Okx, OkxF, Bybit, BybitF, Coinbase, Kraken, Hl, Deribit }
+pub(super) enum Source { Binance, BinanceF, Okx, OkxF, Bybit, BybitF, Coinbase, Kraken, Hl, Deribit }
 impl Source {
-    fn parse(v:&Value)->Result<Self>{
+    pub(super) fn parse(v:&Value)->Result<Self>{
         use Source::*;
         match (s(v,"venue")?,s(v,"market")?,s(v,"symbol")?){
             ("binance","spot","BTCUSDT")=>Ok(Binance),
@@ -99,7 +99,7 @@ fn mark(src:Source,v:&Value,pk:&str,ik:&str,fk:&str,ok:&str,time:Option<u64>)->R
         "open_interest_unit":if src==Source::OkxF{"contract"}else{"BTC"},
         "funding_period_seconds":if src==Source::Hl{Some(3600)}else{None::<u64>}}))
 }
-fn normalize(src:Source,kind:&str,raw:&str)->Result<Value>{
+pub(super) fn normalize(src:Source,kind:&str,raw:&str)->Result<Value>{
     use Source::*;
     if kind=="oi_error"{return Ok(json!({"type":"source_error","reason":raw}));}
     if raw=="pong"&&matches!(src,Okx|OkxF){return Ok(json!({"type":"control","channel":"pong"}));}
