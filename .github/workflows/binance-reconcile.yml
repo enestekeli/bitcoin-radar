@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'scripts/binance_reconcile.py'
+      - 'scripts/binance_loss_regimes.py'
+      - 'tests/test_binance_loss_regimes.py'
       - 'scripts/binance_book_parity.py'
       - 'tests/test_binance_book_parity.py'
       - 'scripts/rust_capture_audit.py'
@@ -11,6 +13,8 @@ on:
   pull_request:
     paths:
       - 'scripts/binance_reconcile.py'
+      - 'scripts/binance_loss_regimes.py'
+      - 'tests/test_binance_loss_regimes.py'
       - 'scripts/binance_book_parity.py'
       - 'tests/test_binance_book_parity.py'
       - 'scripts/rust_capture_audit.py'
@@ -32,3 +36,4 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_binance_reconcile.py -v
       - run: python -m unittest discover -s tests -p test_binance_book_parity.py -v
+      - run: python -m unittest discover -s tests -p test_binance_loss_regimes.py -v

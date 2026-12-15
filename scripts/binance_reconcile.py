@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -261,7 +262,12 @@ def reconcile(market, day, archive, checksum, captures, start_ms=None, end_ms=No
                 counts["reference"] += 1
                 reference_notional += n
                 bucket = minutes.setdefault(ts // 60000, {"expected": 0, "missing": 0,
-                    "mismatch": 0, "notional": 0, "missing_notional": 0, "low": price, "high": price})
+                    "mismatch": 0, "notional": 0, "missing_notional": 0, "low": price, "high": price,
+                    "last_price": None, "sum_sq_log_returns": 0.0, "return_count": 0})
+                if bucket["last_price"] is not None:
+                    bucket["sum_sq_log_returns"] += math.log(price / bucket["last_price"]) ** 2
+                    bucket["return_count"] += 1
+                bucket["last_price"] = price
                 bucket["expected"] += 1
                 bucket["notional"] += n
                 bucket["low"] = min(bucket["low"], price)
@@ -306,6 +312,8 @@ def reconcile(market, day, archive, checksum, captures, start_ms=None, end_ms=No
             "missing": v["missing"], "mismatch": v["mismatch"],
             "reference_notional_usdt": amount(v["notional"]),
             "missing_notional_usdt": amount(v["missing_notional"]),
+            "reference_realized_variation_bps": math.sqrt(v["sum_sq_log_returns"]) * 10_000,
+            "reference_return_count": v["return_count"],
             "reference_range_bps": ratio(v["high"]-v["low"], v["low"]),
             "scope": "range in percent; not realized volatility"})
         # Convert percent to basis points exactly; ratio() is percent.
@@ -318,7 +326,7 @@ def reconcile(market, day, archive, checksum, captures, start_ms=None, end_ms=No
         and not any(a["malformed_payloads"] or a["invalid_trade_or_event_rows"] for a in live["captures"]))
     exact = quality_ok and counts["matched"] == expected and not counts["live_only"]
     return {"version": SCHEMA, "market": market, "symbol": "BTCUSDT", "utc_day": day.isoformat(),
-        "window_ms": [start, end], "reference": {"url": url, "sha256": digest,
+        "window_ms": [start, end], "minute_metric_version": 2, "reference": {"url": url, "sha256": digest,
         "checksum_matches": True, "all_day_rows": reference_total, "first_id": first_id,
         "last_id": previous, "first_underlying_trade_id": first_trade_id,
         "last_underlying_trade_id": previous_l, "aggregate_id_holes": reference_holes,

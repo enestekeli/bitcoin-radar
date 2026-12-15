@@ -62,6 +62,10 @@ class ReconciliationTests(unittest.TestCase):
         self.assertTrue(r["exact_window_reconciliation"])
         self.assertEqual(r["reference"]["timestamp_unit"],"us")
         self.assertEqual(r["notional_presence_pct"],"100.0000000")
+        self.assertEqual(r["minute_metric_version"],2)
+        m=r["minute_diagnostics"][0]
+        self.assertEqual(m["reference_return_count"],2)
+        self.assertGreater(m["reference_realized_variation_bps"],0)
 
     def test_count_notional_field_and_live_only(self):
         self.reference()
