@@ -9,6 +9,7 @@ mod futures_okx;
 mod hyperliquid;
 mod deribit;
 mod supervisor;
+mod normalize;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -255,6 +256,12 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--normalize" {
+        let input=args.next().ok_or("missing input archive")?;
+        let output=args.next().ok_or("missing new normalized output")?;
+        if args.next().is_some(){return Err("unexpected normalize argument".into());}
+        return normalize::run(Path::new(&input),Path::new(&output));
+    }
     if path == "--multi" {
         let dir = args.next().ok_or("missing new multi capture directory")?;
         let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
