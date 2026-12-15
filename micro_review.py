@@ -29,7 +29,7 @@ def pool_group(rows):
                 positive_net_fraction=sum(r["positive_net_fraction"]*r["resolved"] for r in rows if r["resolved"])/n if n else None,
                 means=means)
 
-def summarize(reports,uncertainty=False):
+def summarize(reports,uncertainty=False,horizons=HORIZONS):
     warnings=[];intervals=[]
     for name,result in reports:
         q=result["capture_quality"]
@@ -53,7 +53,7 @@ def summarize(reports,uncertainty=False):
     groups=[];comparisons=[]
     for kind in DIRECTIONS:
         for cost in COSTS:
-            for horizon in HORIZONS:
+            for horizon in horizons:
                 k=(kind,cost.name,horizon)
                 a=pool_group([s[k] for s in candidate]);b=pool_group([s[k] for s in controls])
                 rows=[s[k] for s in comparison]

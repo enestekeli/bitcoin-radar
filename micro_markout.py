@@ -43,6 +43,14 @@ def economics(entry,exit,side,cost):
                 slippage_cost_bps=touch-after_slip,fee_cost_bps=fee,net_bps=after_slip-fee)
 
 class MarkoutStudy:
+    horizons=HORIZONS
+    block_ns=BLOCK_NS
+    cooldown_ns=COOLDOWN_NS
+
+    def _enqueue(self,p):self.pending.append(p)
+    def _due(self,ns):return self.pending
+    def _finish_pending(self,keep):self.pending=keep
+
     def __init__(self,controls=False,regimes=False,depth_qty=None):
         if depth_qty is not None and (type(depth_qty) not in (float,int) or not math.isfinite(depth_qty) or not 0<depth_qty<=10):raise ValueError('depth quantity')
         self.depth_qty=depth_qty
@@ -85,7 +93,7 @@ class MarkoutStudy:
         if self.regime is not None:self.regime.observe(ns,(q[0]+q[1])/2)
         self.quality["usable_depth_updates"]+=1
         keep=[];walks={}
-        for p in self.pending:
+        for p in self._due(ns):
             target=p["target"]
             if ns<target:keep.append(p);continue
             if ns-target>WAIT_NS:
@@ -118,20 +126,20 @@ class MarkoutStudy:
                     sums["entry_delay_ms"]+=(p["entry_ns"]-p["signal_ns"])/1e6
                     sums["exit_lateness_ms"]+=(ns-target)/1e6
                     if self.controls:
-                        b=self.blocks[key][p["signal_ns"]//BLOCK_NS]
+                        b=self.blocks[key][p["signal_ns"]//self.block_ns]
                         b["resolved"]+=1;b["gross_bps"]+=econ["gross_bps"];b["net_bps"]+=econ["net_bps"]
-        self.pending=keep
+        self._finish_pending(keep)
 
     def _schedule(self,kind,ns,control=False):
         for cost in COSTS:
-            for horizon in HORIZONS:
+            for horizon in self.horizons:
                 p=dict(kind=kind,side=DIRECTIONS[kind],cost=cost,horizon=horizon,
                        signal_ns=ns,target=ns+cost.latency_ms*1_000_000,entry=None,control=control,
                        regime=self.regime.classify(ns) if self.regime is not None else None)
                 self.increment(p,"candidates")
                 if self.last_ns is None or not 0<=ns-self.last_ns<=WAIT_NS:
                     self.increment(p,"missing_signal_quote")
-                else:self.pending.append(p)
+                else:self._enqueue(p)
 
     def sample(self,ns,patterns,refill):
         self.samples["samples"]+=1
@@ -150,13 +158,13 @@ class MarkoutStudy:
         for kind in sorted(valid):self.samples[kind+"_eligible_samples"]+=1
         if self.controls:
             for kind in sorted(valid-present):
-                slot=ns//COOLDOWN_NS
+                slot=ns//self.cooldown_ns
                 if self.control_slots.get(kind)==slot:continue
                 self.control_slots[kind]=slot
                 self.samples[kind+"_control_episodes"]+=1
                 self._schedule(kind,ns,control=True)
         for kind in sorted(rising):
-            if ns-self.last_candidate.get(kind,-COOLDOWN_NS)<COOLDOWN_NS:
+            if ns-self.last_candidate.get(kind,-self.cooldown_ns)<self.cooldown_ns:
                 self.samples[kind+"_cooldown_suppressed"]+=1;continue
             self.last_candidate[kind]=ns;self.samples[kind+"_episodes"]+=1
             self._schedule(kind,ns)
@@ -165,7 +173,7 @@ class MarkoutStudy:
         groups=[]
         for kind in DIRECTIONS:
             for cost in COSTS:
-                for horizon in HORIZONS:
+                for horizon in self.horizons:
                     key=(prefix+("control:" if control else "")+kind,cost.name,horizon);g=self.groups[key];n=g["resolved"];s=self.sums[key]
                     missing={k:v for k,v in sorted(g.items()) if k.startswith("missing_")}
                     fields=("gross_bps","spread_cost_bps","slippage_cost_bps","fee_cost_bps","net_bps","entry_delay_ms","exit_lateness_ms")
@@ -182,7 +190,7 @@ class MarkoutStudy:
         rows=[]
         for kind in DIRECTIONS:
             for cost in COSTS:
-                for horizon in HORIZONS:
+                for horizon in self.horizons:
                     key=(prefix+kind,cost.name,horizon);other=(prefix+"control:"+kind,cost.name,horizon)
                     a,b=self.blocks[key],self.blocks[other]
                     matched=sorted(a.keys() & b.keys())
@@ -200,14 +208,14 @@ class MarkoutStudy:
 
     def report(self):
         groups=self._group_report()
-        result=dict(version=VERSION,qty_btc=QTY,horizons_seconds=list(HORIZONS),
+        result=dict(version=VERSION,qty_btc=QTY,horizons_seconds=list(self.horizons),
             costs=[vars(c) for c in COSTS],samples=dict(self.samples),groups=groups,
             scope="Conditional descriptive markouts of observed episodes, not a portfolio backtest. Down direction is a hypothetical symmetric exposure, not executable spot short. Assumed fills at observed top, no queue or market impact. No statistical inference or promotion.",quality=dict(self.quality))
         if self.depth_qty is not None:
             result.update(version="micro-markout-depth-v1",qty_btc=self.depth_qty,
                 scope="Conditional displayed-depth VWAP markouts at first eligible observed quote after fixed latency; residual slippage and fees assumed separately. No queue, hidden liquidity, market response, actual execution, or spot short. No promotion.")
         if self.controls:
-            result["control"]=dict(version=CONTROL_VERSION,slot_seconds=20,block_seconds=300,
+            result["control"]=dict(version=CONTROL_VERSION,slot_seconds=self.cooldown_ns//NS,block_seconds=self.block_ns//NS,
                 groups=self._group_report(control=True),comparisons=self._comparisons(),
                 scope="First evaluated absence per type per fixed local 20s slot. Same direction, entry, exit and cost rules. Equal-weight mean differences across local 5-minute blocks with both resolved cohorts; descriptive only, not independent or causal estimates. Other events may be present.")
         if self.regime is not None:
