@@ -175,6 +175,8 @@ pub(super) fn enrich(input:&Path,meta:&Path,output:&Path)->Result<()>{
         if u(&r,"version")?!=1{return Err("unexpected normalized version".into());}
         if r["type"]=="normalization_end"{
             if !ended||u(&r,"input_records")?!=seq||u(&r,"mapped_records")?!=mapped||u(&r,"rejected_records")?!=rejected{return Err("normalization terminal mismatch".into());}
+            // The parent digest describes the unmodified input, never the enriched output.
+            if let Some(p)=r.as_object_mut().and_then(|x|x.remove("provenance")){r["parent_normalization_provenance"]=p;}
             terminal=true;r["enrichment"]=json!({"converted_fields":converted,"unavailable_fields":missing,"metadata_max_age_ms":MAX_META_AGE});
         }else{
             if ended||u(&r,"raw_seq")?!=seq{return Err("normalized sequence mismatch".into());}

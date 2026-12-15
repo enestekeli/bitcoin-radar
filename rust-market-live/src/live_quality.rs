@@ -1,5 +1,5 @@
 //! Bounded side worker: raw writer never waits for normalization or quality.
-use super::{Result,normalize::{self,Source},data_quality::Quality,telemetry::Histogram};
+use super::{Result,normalize::{self,Source},data_quality::Quality,telemetry::Histogram,provenance::Lineage};
 use serde_json::{json,Value};
 use std::{fs::{File,OpenOptions},io::{BufWriter,Write},path::Path,sync::{Arc,mpsc,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}},thread,time::Instant};
 const QUEUE_BYTES:usize=16*1024*1024;
@@ -60,17 +60,19 @@ fn s<'a>(v:&'a Value,k:&str)->Result<&'a str>{v.get(k).and_then(Value::as_str).o
 struct Worker{
     out:BufWriter<File>,quality:Quality,source:Option<Source>,meta:Value,
     seq:u64,sid:u64,active:bool,ended:bool,mono:u64,mapped:u64,rejected:u64,diagnostic_errors:u64,
-    bytes:u64,last_quality_error:Option<String>,
+    bytes:u64,last_quality_error:Option<String>,lineage:Lineage,
 }
 impl Worker{
     fn new(file:File)->Self{Self{out:BufWriter::new(file),quality:Quality::new(),source:None,meta:Value::Null,seq:0,sid:0,
-        active:false,ended:false,mono:0,mapped:0,rejected:0,diagnostic_errors:0,bytes:0,last_quality_error:None}}
-    fn write(&mut self,v:&Value)->Result<()>{
+        active:false,ended:false,mono:0,mapped:0,rejected:0,diagnostic_errors:0,bytes:0,last_quality_error:None,lineage:Lineage::default()}}
+    fn write(&mut self,v:&Value,include_in_prefix:bool)->Result<()>{
         let line=serde_json::to_vec(v)?;let n=line.len()+1;
         if n>LINE_LIMIT||n as u64>OUTPUT_LIMIT-self.bytes{return Err("live normalized output bound".into());}
-        self.out.write_all(&line)?;self.out.write_all(b"\n")?;self.bytes+=n as u64;Ok(())
+        self.out.write_all(&line)?;self.out.write_all(b"\n")?;self.bytes+=n as u64;
+        if include_in_prefix{self.lineage.normalized(&line);self.lineage.normalized(b"\n");}Ok(())
     }
     fn handle(&mut self,line:&str,stats:&Stats)->Result<u64>{
+        self.lineage.raw(line.as_bytes());self.lineage.raw(b"\n");
         let r:Value=serde_json::from_str(line)?;
         if self.ended||u(&r,"version")?!=2||u(&r,"seq")?!=self.seq{return Err("live raw sequence mismatch".into());}
         let kind=s(&r,"kind")?;let raw=s(&r,"raw")?;let sid=u(&r,"session")?;
@@ -96,7 +98,7 @@ impl Worker{
             self.diagnostic_errors+=1;self.last_quality_error=Some(e.to_string().chars().take(512).collect());
         }
         self.write(&json!({"version":1,"source":self.meta,"raw_seq":self.seq,"session":sid,
-            "receipt_wall_ms":wall,"receipt_mono_ns":mono,"payload":p}))?;
+            "receipt_wall_ms":wall,"receipt_mono_ns":mono,"payload":p}),true)?;
         self.seq+=1;
         let stamp=mono.saturating_add(1);
         match p["type"].as_str(){
@@ -119,8 +121,9 @@ impl Worker{
             &&stats.queued.load(Ordering::Acquire)==self.seq&&stats.processed.load(Ordering::Acquire)==self.seq
             &&stats.pending.load(Ordering::Acquire)==0;
         if complete{
+            let provenance=self.lineage.report();
             self.write(&json!({"version":1,"type":"normalization_end","input_records":self.seq,"mapped_records":self.mapped,
-                "rejected_records":self.rejected,"scope":"raw observations, not accepted-event replay"}))?;
+                "rejected_records":self.rejected,"scope":"raw observations, not accepted-event replay","provenance":provenance}),false)?;
         }
         self.out.flush()?;self.out.get_ref().sync_all()?;
         Ok(complete)
@@ -145,6 +148,7 @@ fn worker(file:File,rx:mpsc::Receiver<Item>,stats:Arc<Stats>,name:String,origin:
     json!({"ok":ok,"complete":complete,"normalized_archive":name,"normalized_records":w.seq,"mapped_records":w.mapped,
         "normalization_rejections":w.rejected,"quality_diagnostic_errors":w.diagnostic_errors,"last_quality_error":w.last_quality_error,
         "error":error,"accounting":stats.report(),"quality":w.quality.report(&w.meta,w.seq),
+        "provenance":if complete{w.lineage.report()}else{Value::Null},
         "scope":"asynchronous raw-observation normalization; raw capture remains independent; not accepted-event replay or readiness"})
 }
 #[cfg(test)]
@@ -178,7 +182,7 @@ mod tests{
         std::fs::write(&path,lines.join("\n")+"\n").unwrap();
         let(s,j,_)=start(&path).unwrap();
         for l in lines{s.offer(l);}drop(s);
-        let r=j.join().unwrap();assert_eq!(r["ok"],true);assert_eq!(r["accounting"]["processed"],5);
+        let r=j.join().unwrap();assert_eq!(r["ok"],true);assert_eq!(r["accounting"]["processed"],5);assert_eq!(r["provenance"]["implementation"]["normalizer_revision"],2);
         normalize::run(&path,&offline).unwrap();
         assert_eq!(std::fs::read(offline).unwrap(),std::fs::read(d.join("raw.jsonl.normalized.jsonl")).unwrap());
         std::fs::remove_dir_all(d).unwrap();

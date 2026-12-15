@@ -1,5 +1,5 @@
 //! Offline normalization of raw V2 observations. Not accepted-event replay.
-use super::{Result,ARCHIVE_LIMIT};
+use super::{Result,ARCHIVE_LIMIT,provenance::Lineage};
 use serde_json::{json,Value};
 use std::{fs::{File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},path::Path};
 const LIMIT:usize=8*1024*1024+1;
@@ -275,23 +275,25 @@ pub(super) fn normalize(src:Source,kind:&str,raw:&str)->Result<Value>{
     }
 }
 
-fn write(out:&mut impl Write,v:&Value,total:&mut u64)->Result<()>{
+fn write(out:&mut impl Write,v:&Value,total:&mut u64,lineage:Option<&mut Lineage>)->Result<()>{
     let line=serde_json::to_vec(v)?;
     let n=line.len() as u64+1;
     if n>OUTPUT_LIMIT-*total{return Err("normalized output limit".into());}
-    out.write_all(&line)?;out.write_all(b"\n")?;*total+=n;Ok(())
+    out.write_all(&line)?;out.write_all(b"\n")?;*total+=n;
+    if let Some(l)=lineage{l.normalized(&line);l.normalized(b"\n");}Ok(())
 }
 pub(super) fn run(input:&Path,output:&Path)->Result<()>{
     let mut reader=BufReader::new(File::open(input)?);
     let mut out=BufWriter::new(OpenOptions::new().create_new(true).write(true).open(output)?);
     let mut source=None;let mut metadata=Value::Null;let mut seq=0u64;let mut session=0u64;let mut active=false;let mut ended=false;
     let mut previous_mono=0u64;let mut input_bytes=0u64;let mut total=0u64;let mut mapped=0u64;let mut rejected=0u64;
-    let mut line=Vec::new();
+    let mut line=Vec::new();let mut lineage=Lineage::default();
     loop{
         line.clear();let n=reader.by_ref().take(LIMIT as u64+1).read_until(b'\n',&mut line)?;
         if n==0{break;}
         input_bytes+=n as u64;
         if n>LIMIT||input_bytes>ARCHIVE_LIMIT||!line.ends_with(b"\n")||ended{return Err("invalid archive size/termination".into());}
+        lineage.raw(&line);
         let r:Value=serde_json::from_slice(&line)?;
         if r.as_object().is_none_or(|m|m.len()!=7)||u(&r,"version")?!=2||u(&r,"seq")?!=seq{return Err("invalid raw envelope sequence".into());}
         let k=s(&r,"kind")?;let raw=s(&r,"raw")?;let sid=u(&r,"session")?;let mono=u(&r,"receipt_mono_ns")?;let wall=u(&r,"receipt_wall_ms")?;
@@ -306,11 +308,11 @@ pub(super) fn run(input:&Path,output:&Path)->Result<()>{
             }
             _=>return Err("invalid archive lifecycle".into()),
         };
-        write(&mut out,&json!({"version":1,"source":metadata,"raw_seq":seq,"session":sid,"receipt_wall_ms":wall,"receipt_mono_ns":mono,"payload":payload}),&mut total)?;
+        write(&mut out,&json!({"version":1,"source":metadata,"raw_seq":seq,"session":sid,"receipt_wall_ms":wall,"receipt_mono_ns":mono,"payload":payload}),&mut total,Some(&mut lineage))?;
         seq+=1;
     }
     if !ended{return Err("missing archive terminal marker".into());}
-    write(&mut out,&json!({"version":1,"type":"normalization_end","input_records":seq,"mapped_records":mapped,"rejected_records":rejected,"scope":"raw observations, not accepted-event replay"}),&mut total)?;
+    write(&mut out,&json!({"version":1,"type":"normalization_end","input_records":seq,"mapped_records":mapped,"rejected_records":rejected,"scope":"raw observations, not accepted-event replay","provenance":lineage.report()}),&mut total,None)?;
     out.flush()?;out.get_ref().sync_all()?;
     println!("normalized raw_records={seq} mapped={mapped} rejected={rejected}");
     if rejected>0{return Err("normalization rejected records; see output".into());}Ok(())

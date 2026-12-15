@@ -21,6 +21,7 @@ mod rotation;
 mod health;
 mod stress;
 mod clock_probe;
+mod provenance;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
