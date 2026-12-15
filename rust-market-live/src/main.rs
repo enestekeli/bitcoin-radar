@@ -14,6 +14,7 @@ mod data_quality;
 mod cross_venue;
 mod instrument_meta;
 mod fx;
+mod storage;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -260,6 +261,17 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds] [source] OR --multi NEW_DIRECTORY [seconds] [comma-separated sources|all]")?;
+    if path == "--pack-raw" || path == "--unpack-raw" || path == "--verify-packed" {
+        let input=args.next().ok_or("missing storage input")?;
+        if path == "--verify-packed" {
+            if args.next().is_some(){return Err("unexpected storage argument".into());}
+            return storage::verify(Path::new(&input));
+        }
+        let output=args.next().ok_or("missing new storage output")?;
+        if args.next().is_some(){return Err("unexpected storage argument".into());}
+        return if path == "--pack-raw" {storage::pack(Path::new(&input),Path::new(&output))}
+            else {storage::unpack(Path::new(&input),Path::new(&output))};
+    }
     if path == "--fx-capture" {
         let output=args.next().ok_or("missing new FX archive")?;
         let rounds=args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(12);

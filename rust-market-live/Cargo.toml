@@ -14,3 +14,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+# Cold-path archival codec; no Arrow runtime required for raw columns.
+parquet = { version = "=57.0.0", default-features = false, features = ["zstd"] }
+sha2 = "0.10"
