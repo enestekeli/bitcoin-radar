@@ -80,7 +80,7 @@ def audit(path):
                 require(seq == 1 and sid == 0, "misplaced run_begin")
                 meta = parse(raw)
                 require(type(meta) is dict and set(meta) == {"venue", "market", "symbol", "requested_seconds"}
-                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"))
+                        and (meta["venue"], meta["market"], meta["symbol"]) in (("binance", "spot", "BTCUSDT"), ("okx", "spot", "BTC-USDT"), ("bybit", "spot", "BTCUSDT"))
                         and integer(meta["requested_seconds"]) and 1 <= meta["requested_seconds"] <= 3600,
                         "invalid run metadata")
                 start_mono = mono
@@ -111,6 +111,21 @@ def audit(path):
                         require(integer(payload.get("lastUpdateId")) and type(payload.get("bids")) is list
                                 and type(payload.get("asks")) is list, "invalid snapshot shape")
                         counts["snapshot_shape_ok"] += 1
+                    elif meta["venue"] == "bybit":
+                        if payload.get("op") in ("subscribe", "ping", "pong"):
+                            counts["raw_control"] += 1
+                        else:
+                            topic = payload.get("topic")
+                            require(payload.get("type") == "snapshot", "invalid Bybit frame type")
+                            data = payload.get("data")
+                            if topic == "orderbook.1.BTCUSDT":
+                                require(type(data) is dict and data.get("s") == "BTCUSDT", "invalid Bybit book")
+                                counts["raw_depth"] += 1
+                            elif topic == "publicTrade.BTCUSDT":
+                                require(type(data) is list and bool(data) and all(type(t) is dict and t.get("s") == "BTCUSDT" for t in data), "invalid Bybit trade batch")
+                                counts["raw_trade"] += 1
+                            else:
+                                raise AuditError("unknown Bybit topic")
                     elif meta["venue"] == "okx":
                         arg = payload.get("arg")
                         require(type(arg) is dict and arg.get("instId") == "BTC-USDT", "invalid OKX instrument")

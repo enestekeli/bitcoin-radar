@@ -77,6 +77,18 @@ class RustCaptureAuditTests(unittest.TestCase):
         self.assertEqual(r["record_counts"]["raw_trade"],1)
         self.assertTrue(r["accepted_market_present"])
 
+    def test_bybit_market_frames(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="bybit",market="spot",symbol="BTCUSDT",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"topic":"orderbook.1.BTCUSDT","type":"snapshot","data":{"s":"BTCUSDT"}})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"op":"subscribe","success":True})
+        rows[4]["raw"]=json.dumps({"topic":"publicTrade.BTCUSDT","type":"snapshot","data":[{"s":"BTCUSDT"},{"s":"BTCUSDT"}]})
+        r=self.run_audit(rows)
+        self.assertEqual(r["record_counts"]["raw_control"],1)
+        self.assertEqual(r["record_counts"]["raw_trade"],1)
+        self.assertTrue(r["accepted_market_present"])
+
 
 if __name__ == "__main__":
     unittest.main()

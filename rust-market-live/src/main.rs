@@ -1,6 +1,7 @@
 //! Opt-in bounded public Binance spot capture. No keys, orders or Python integration.
 #![forbid(unsafe_code)]
 mod okx;
+mod bybit;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -233,10 +234,10 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx]")?;
+    let path = args.next().ok_or("usage: radar-market-live NEW.jsonl [seconds 1..3600] [binance|okx|bybit]")?;
     let seconds = args.next().map(|x|x.parse::<u64>()).transpose()?.unwrap_or(60);
     let venue = args.next().unwrap_or_else(|| "binance".into());
-    let symbol = match venue.as_str() { "binance" => "BTCUSDT", "okx" => "BTC-USDT", _ => return Err("unknown venue".into()) };
+    let symbol = match venue.as_str() { "binance" | "bybit" => "BTCUSDT", "okx" => "BTC-USDT", _ => return Err("unknown venue".into()) };
     if args.next().is_some() || !(1..=3600).contains(&seconds) { return Err("invalid duration/arguments".into()); }
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let (archive, writer) = Archive::open(Path::new(&path))?;
@@ -254,6 +255,8 @@ async fn main() -> Result<()> {
             let limit = remaining.min(Duration::from_secs(1800));
             let outcome = if venue == "okx" {
                 timeout(limit,okx::session(&archive,start,id,&mut counts)).await
+            } else if venue == "bybit" {
+                timeout(limit,bybit::session(&archive,start,id,&mut counts)).await
             } else {
                 timeout(limit,binance_session(&client,&archive,start,id,&mut counts)).await
             };
