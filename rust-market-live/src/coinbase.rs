@@ -115,6 +115,7 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
         last_wall=Some(wall);
         match message {
             Message::Text(raw)=>{
+                        let _handling=archive.telemetry.handler(start,mono);
                 if raw.len()>MAX_FRAME{return Err("Coinbase frame too large".into());}
                 archive.record("event",id,wall,mono,raw.as_str())?;
                 match decode(raw.as_str(),wall,first_quote)? {

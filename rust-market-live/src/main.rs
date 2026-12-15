@@ -15,6 +15,7 @@ mod cross_venue;
 mod instrument_meta;
 mod fx;
 mod storage;
+mod telemetry;
 use futures_util::{SinkExt, StreamExt};
 use radar_market_core::{flow::{Trade, TradeApply, TradeFlow}, quality::TimedBook, Apply};
 use serde::Deserialize;
@@ -88,8 +89,10 @@ fn rows(v: &[[String; 2]]) -> Vec<(&str, &str)> {
     v.iter().map(|r| (r[0].as_str(), r[1].as_str())).collect()
 }
 
+struct Queued { line:String, enqueued:Instant }
 struct Archive {
-    tx: mpsc::SyncSender<String>,
+    tx: mpsc::SyncSender<Queued>,
+    telemetry: Arc<telemetry::Telemetry>,
     failed: Arc<AtomicBool>,
     next_seq: AtomicU64,
     queued_bytes: Arc<AtomicUsize>,
@@ -98,7 +101,9 @@ impl Archive {
     fn open(path: &Path) -> Result<(Self, thread::JoinHandle<std::io::Result<u64>>)> {
         let file = OpenOptions::new().create_new(true).write(true).open(path)?;
         // Queue count and per-record size are bounded; never wait for disk.
-        let (tx, rx) = mpsc::sync_channel::<String>(64);
+        let (tx, rx) = mpsc::sync_channel::<Queued>(64);
+        let telemetry=Arc::new(telemetry::Telemetry::new());
+        let stats=telemetry.clone();
         let failed = Arc::new(AtomicBool::new(false));
         let flag = failed.clone();
         let queued_bytes = Arc::new(AtomicUsize::new(0));
@@ -107,27 +112,48 @@ impl Archive {
             let result = (|| {
                 let mut out = BufWriter::new(file);
                 let mut written = 0u64;
-                for line in rx {
-                    let size = line.len() as u64 + 1;
-                    if size > ARCHIVE_LIMIT - written {
-                        return Err(std::io::Error::other("archive byte limit reached"));
+                let mut checkpoint=Instant::now();
+                let mut records=0u64;
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(1).saturating_sub(checkpoint.elapsed())) {
+                        Ok(item)=>{
+                            stats.queue_wait.add(item.enqueued.elapsed());
+                            let line=item.line;
+                            let size=line.len() as u64+1;
+                            if size>ARCHIVE_LIMIT-written{return Err(std::io::Error::other("archive byte limit reached"));}
+                            let began=Instant::now();
+                            out.write_all(line.as_bytes())?;out.write_all(b"\n")?;
+                            stats.buffer_write.add(began.elapsed());
+                            written+=size;records+=1;
+                            stats.written.store(records,Ordering::Release);
+                            stats.written_bytes.store(written,Ordering::Release);
+                            queued.fetch_sub(line.len(),Ordering::AcqRel);
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout)=>{}
+                        Err(mpsc::RecvTimeoutError::Disconnected)=>break,
                     }
-                    out.write_all(line.as_bytes())?;
-                    out.write_all(b"\n")?;
-                    written += size;
-                    queued.fetch_sub(line.len(), Ordering::AcqRel);
+                    if checkpoint.elapsed()>=Duration::from_secs(1){
+                        if records>stats.synced.load(Ordering::Acquire){
+                            let began=Instant::now();out.flush()?;out.get_ref().sync_all()?;
+                            stats.sync.add(began.elapsed());stats.synced.store(records,Ordering::Release);
+                        }
+                        checkpoint=Instant::now();
+                    }
                 }
-                out.flush()?;
-                out.get_ref().sync_all()?;
+                let began=Instant::now();
+                out.flush()?;out.get_ref().sync_all()?;
+                stats.sync.add(began.elapsed());stats.synced.store(records,Ordering::Release);
                 Ok(written)
             })();
-            if result.is_err() { flag.store(true, Ordering::Release); }
+            if result.is_err() { stats.writer_errors.fetch_add(1,Ordering::Relaxed); flag.store(true, Ordering::Release); }
             result
         });
-        Ok((Self { tx, failed, next_seq: AtomicU64::new(0), queued_bytes }, writer))
+        Ok((Self { tx, failed, next_seq: AtomicU64::new(0), queued_bytes, telemetry }, writer))
     }
 
     fn record(&self, kind: &str, session: u64, wall: u64, mono: u64, raw: &str) -> Result<()> {
+        self.telemetry.attempted.fetch_add(1,Ordering::Relaxed);
+        let mut attempt=self.telemetry.attempt();
         if self.failed.load(Ordering::Acquire) { return Err("archive writer failed".into()); }
         // Single collector producer; sequence only advances after successful enqueue.
         let seq = self.next_seq.load(Ordering::Relaxed);
@@ -136,14 +162,17 @@ impl Archive {
         // Escaping can expand the original payload. Cap serialized records too.
         if line.len() > 8 * 1024 * 1024 { return Err("archive record too large".into()); }
         let len = line.len();
-        self.queued_bytes.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|
+        let previous=self.queued_bytes.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|
             n.checked_add(len).filter(|&x| x <= QUEUE_BYTES))
             .map_err(|_| "archive queue byte limit reached")?;
-        if self.tx.try_send(line).is_err() {
+        self.telemetry.peak_bytes.fetch_max((previous+len) as u64,Ordering::Relaxed);
+        if self.tx.try_send(Queued{line,enqueued:Instant::now()}).is_err() {
             self.queued_bytes.fetch_sub(len,Ordering::AcqRel);
             return Err("archive queue full or disconnected".into());
         }
         self.next_seq.store(seq + 1, Ordering::Relaxed);
+        self.telemetry.enqueued.fetch_add(1,Ordering::Relaxed);
+        attempt.success=true;
         Ok(())
     }
 }
@@ -208,6 +237,7 @@ async fn binance_session(client: &reqwest::Client, archive: &Archive, start: Ins
                 last_wall = Some(wall);
                 match message {
                     Message::Text(raw) => {
+                        let _handling=archive.telemetry.handler(start,mono);
                         if raw.len() > MAX_FRAME { return Err("frame too large".into()); }
                         archive.record("event",session_id,wall,mono,raw.as_str())?;
                         let event = decode(raw.as_str())?;
@@ -342,6 +372,9 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     let (archive, writer) = Archive::open(path)?;
     let duration = Duration::from_secs(seconds);
     let mut counts = Counts::default();
+    let mut last_session_error=None::<String>;
+    let stats=archive.telemetry.clone();
+    let queued=archive.queued_bytes.clone();
     let started_mono_ns = mono_ns(start);
     let result: Result<serde_json::Value> = async {
         archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":source,"market":market,"symbol":symbol,"requested_seconds":seconds}).to_string())?;
@@ -377,6 +410,7 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
                 Ok(Ok(())) => return Err("unexpected session completion".into()),
                 Ok(Err(err)) => {
                     counts.interruptions += 1;
+                    last_session_error=Some(err.to_string().chars().take(512).collect());
                     eprintln!("{venue} session {id} interrupted: {err}");
                     // Do not write a clean terminal marker after an archive failure.
                     if archive.failed.load(Ordering::Acquire) || err.to_string().starts_with("archive ") { return Err(err); }
@@ -397,14 +431,25 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     }.await;
     drop(archive);
     // Joining/flushing a writer must not block another venue's async worker.
-    let bytes = tokio::task::spawn_blocking(move || writer.join().map_err(|_| "archive writer panicked"))
-        .await???;
-    let summary=result?;
-    let ok=if options {counts.option_catalog>0&&counts.option_chain>0&&counts.option_rows>0}
+    let writer_outcome=tokio::task::spawn_blocking(move || writer.join().map_err(|_|"archive writer panicked"))
+        .await;
+    let writer_error=match writer_outcome{
+        Ok(Ok(Ok(_)))=>None,
+        Ok(Ok(Err(e)))=>Some(e.to_string()),
+        Ok(Err(e))=>Some(e.to_owned()),
+        Err(e)=>Some(e.to_string()),
+    };
+    let collector_error=result.as_ref().err().map(|e|e.to_string());
+    let complete=result.is_ok()&&writer_error.is_none()&&stats.balanced()&&queued.load(Ordering::Acquire)==0;
+    let samples=if options {counts.option_catalog>0&&counts.option_chain>0&&counts.option_rows>0}
         else{counts.depth>0&&counts.trade>0&&(!futures||counts.mark>0)};
-    Ok(json!({"mode":venue,"ok":ok,"bytes":bytes,"started_mono_ns":started_mono_ns,
-        "finished_mono_ns":mono_ns(start),"summary":summary,
-        "scope":"accepted market samples present; not complete coverage"}))
+    let ok=complete&&samples;
+    Ok(json!({"mode":venue,"ok":ok,"bytes":stats.written_bytes.load(Ordering::Acquire),
+        "archive_complete":complete,"accepted_samples_present":samples,
+        "collector_error":collector_error,"writer_error":writer_error,"last_session_error":last_session_error,
+        "started_mono_ns":started_mono_ns,"finished_mono_ns":mono_ns(start),"summary":result.ok(),
+        "telemetry":stats.report(queued.load(Ordering::Acquire)),
+        "scope":"local processing and archive accounting; not exchange completeness or network latency"}))
 }
 
 #[cfg(test)]
@@ -438,10 +483,12 @@ mod tests {
     fn archive_byte_budget_rejection_does_not_advance_sequence() {
         let (tx,_rx)=mpsc::sync_channel(1);
         let a=Archive{tx,failed:Arc::new(AtomicBool::new(false)),next_seq:AtomicU64::new(0),
-            queued_bytes:Arc::new(AtomicUsize::new(QUEUE_BYTES))};
+            queued_bytes:Arc::new(AtomicUsize::new(QUEUE_BYTES)),telemetry:Arc::new(telemetry::Telemetry::new())};
         assert!(a.record("event",1,2,3,"x").is_err());
         assert_eq!(a.next_seq.load(Ordering::Relaxed),0);
         assert_eq!(a.queued_bytes.load(Ordering::Relaxed),QUEUE_BYTES);
+        assert_eq!(a.telemetry.rejected.load(Ordering::Relaxed),1);
+        assert!(!a.telemetry.balanced());
     }
     #[test]
     fn archive_preserves_raw_and_refuses_overwrite() {

@@ -148,6 +148,7 @@ pub(super) async fn session(archive: &Archive, start: Instant, id: u64, counts: 
         last_wall = Some(wall);
         match incoming {
             Message::Text(raw) => {
+                        let _handling=archive.telemetry.handler(start,mono);
                 if raw.len() > MAX_FRAME { return Err("OKX frame too large".into()); }
                 // Archive before validating, including unexpected or malformed messages.
                 // OKX event counts represent frames, not the number of underlying fills.

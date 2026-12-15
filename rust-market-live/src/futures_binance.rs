@@ -176,6 +176,7 @@ pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Insta
                 last_wall=Some(wall);
                 match incoming{
                     Message::Text(raw)=>{
+                        let _handling=archive.telemetry.handler(start,mono);
                         if raw.len()>MAX_FRAME{return Err("futures frame too large".into());}
                         archive.record("event",id,wall,mono,raw.as_str())?;
                         match decode(raw.as_str(),wall)?{
@@ -200,6 +201,7 @@ pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Insta
                 last_wall=Some(wall);
                 match incoming{
                     Message::Text(raw)=>{
+                        let _handling=archive.telemetry.handler(start,mono);
                         if raw.len()>MAX_FRAME{return Err("futures depth frame too large".into());}
                         archive.record("event",id,wall,mono,raw.as_str())?;
                         last_depth_id=Some(depth(raw.as_str(),wall,last_depth_id)?);

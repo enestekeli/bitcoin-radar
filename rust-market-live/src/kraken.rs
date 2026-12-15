@@ -108,6 +108,7 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
         last_wall=Some(wall);
         match incoming{
             Message::Text(raw)=>{
+                        let _handling=archive.telemetry.handler(start,mono);
                 if raw.len()>MAX_FRAME{return Err("Kraken frame too large".into());}
                 archive.record("event",id,wall,mono,raw.as_str())?;
                 match decode(raw.as_str(),wall)?{
