@@ -46,3 +46,34 @@ Python-only changes.
 - `paper_limits` → `bitcoin_radar.simulation.limits`
 - `scenarios` → `bitcoin_radar.research.scenarios`
 - `evaluation` → `bitcoin_radar.research.evaluation`
+
+## Stage B — providers, storage, simulation, infrastructure
+
+Adds 11 implementation modules, totaling 28 across 11 layers.
+The same alias compatibility applies. SQLite schemas and constructor
+paths are untouched. Public provider adapters still receive their
+transport from callers. The simulation ledger and deterministic
+backtest move together with the existing policies and cost models.
+Fusion joins orchestration. Static dependency checks now include the
+new layers: storage may use orchestration, research, execution and
+infrastructure; simulation may use orchestration, strategy and
+execution. Providers and infrastructure are stdlib-only at this stage.
+
+The primitives wheel is now 0.2.0. It still excludes the application
+entry point, network orchestration and path-sensitive experiment CLIs.
+No frozen protocol, strategy formula, exchange endpoint or database
+schema was intentionally changed. Legacy modules remain as aliases,
+including class pickle resolution. Existing full regression tests and
+wheel smoke checks cover both import paths.
+
+- `venues` → `bitcoin_radar.providers.venues`
+- `oi_history` → `bitcoin_radar.providers.oi_history`
+- `system_log` → `bitcoin_radar.infra.system_log`
+- `runtime_metrics` → `bitcoin_radar.infra.runtime_metrics`
+- `analysis_history` → `bitcoin_radar.storage.analysis_history`
+- `opportunities` → `bitcoin_radar.storage.opportunities`
+- `depth_history` → `bitcoin_radar.storage.depth_history`
+- `micro_checkpoint` → `bitcoin_radar.storage.micro_checkpoint`
+- `paper` → `bitcoin_radar.simulation.ledger`
+- `backtest` → `bitcoin_radar.simulation.backtest`
+- `fusion` → `bitcoin_radar.orchestration.fusion`

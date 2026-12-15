@@ -24,6 +24,17 @@ on:
       - 'paper_limits.py'
       - 'scenarios.py'
       - 'evaluation.py'
+      - 'venues.py'
+      - 'oi_history.py'
+      - 'system_log.py'
+      - 'runtime_metrics.py'
+      - 'analysis_history.py'
+      - 'opportunities.py'
+      - 'depth_history.py'
+      - 'micro_checkpoint.py'
+      - 'paper.py'
+      - 'backtest.py'
+      - 'fusion.py'
   pull_request:
     paths:
       - 'bitcoin_radar/**'
@@ -48,6 +59,17 @@ on:
       - 'paper_limits.py'
       - 'scenarios.py'
       - 'evaluation.py'
+      - 'venues.py'
+      - 'oi_history.py'
+      - 'system_log.py'
+      - 'runtime_metrics.py'
+      - 'analysis_history.py'
+      - 'opportunities.py'
+      - 'depth_history.py'
+      - 'micro_checkpoint.py'
+      - 'paper.py'
+      - 'backtest.py'
+      - 'fusion.py'
 permissions:
   contents: read
 jobs:
