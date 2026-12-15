@@ -131,6 +131,29 @@ class RustCaptureAuditTests(unittest.TestCase):
         with self.assertRaises(AuditError):
             self.run_audit(rows)
 
+    def test_extended_futures_depth_and_oi(self):
+        rows=self.fixture()
+        rows[0]["raw"]=json.dumps(dict(venue="binance",market="usdt_perpetual",symbol="BTCUSDT",requested_seconds=60))
+        rows[2]["raw"]=json.dumps({"stream":"btcusdt@markPrice@1s","data":{"e":"markPriceUpdate","s":"BTCUSDT"}})
+        rows[3]["kind"]="event"
+        rows[3]["raw"]=json.dumps({"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","s":"BTCUSDT","U":11,"u":12,"pu":10}})
+        rows[4]["raw"]=json.dumps({"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","s":"BTCUSDT","a":1}})
+        def record(kind,raw):
+            return dict(rows[4],kind=kind,raw=raw)
+        rows[5:5]=[record("oi",json.dumps(dict(symbol="BTCUSDT",openInterest="10.25",time=1000))),
+                   record("oi_error","unavailable_or_invalid")]
+        for i,r in enumerate(rows):
+            r.update(seq=i,receipt_mono_ns=i,receipt_wall_ms=1000+i)
+        summary=dict(depth=1,trade=1,old=0,sessions=1,interruptions=0,mark=1,liquidation=0,oi=1,oi_errors=1)
+        rows[-1]["raw"]=json.dumps(summary)
+        r=self.run_audit(rows)
+        self.assertTrue(r["accepted_market_present"])
+        self.assertEqual(r["record_counts"]["raw_oi"],1)
+        summary["oi_errors"]=0
+        rows[-1]["raw"]=json.dumps(summary)
+        with self.assertRaises(AuditError):
+            self.run_audit(rows)
+
 
 if __name__ == "__main__":
     unittest.main()

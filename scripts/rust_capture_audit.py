@@ -94,6 +94,17 @@ def audit(path):
                 require(active and sid == session, "invalid session terminal")
                 require(raw == ("time limit" if kind == "session_end" else "interrupted"), "invalid terminal reason")
                 active = False
+            elif kind in ("oi", "oi_error"):
+                require(active and sid == session and meta["market"] == "usdt_perpetual", "OI outside futures session")
+                if kind == "oi_error":
+                    require(raw == "unavailable_or_invalid", "invalid OI error marker")
+                else:
+                    try:
+                        payload = parse(raw)
+                        require(type(payload) is dict and payload.get("symbol") == "BTCUSDT" and integer(payload.get("time")) and type(payload.get("openInterest")) is str, "invalid OI shape")
+                        counts["raw_oi"] += 1
+                    except (ValueError, TypeError, RecursionError):
+                        counts["malformed_payload"] += 1
             elif kind in ("snapshot", "event"):
                 require(active and sid == session, "market record outside session")
                 # Raw text can be malformed at source. Keep it as evidence but
@@ -114,7 +125,10 @@ def audit(path):
                     elif meta["market"] == "usdt_perpetual":
                         stream, data = payload.get("stream"), payload.get("data")
                         require(type(data) is dict and ("st" not in data or type(data["st"]) is int and data["st"] == 1), "wrong futures market")
-                        if stream == "btcusdt@markPrice@1s" and data.get("e") == "markPriceUpdate":
+                        if stream == "btcusdt@depth@100ms" and data.get("e") == "depthUpdate":
+                            require(data.get("s") == "BTCUSDT" and all(integer(data.get(k)) for k in ("U", "u", "pu")), "invalid futures depth")
+                            counts["raw_depth"] += 1
+                        elif stream == "btcusdt@markPrice@1s" and data.get("e") == "markPriceUpdate":
                             require(data.get("s") == "BTCUSDT", "wrong mark symbol")
                             counts["raw_mark"] += 1
                         elif stream == "btcusdt@aggTrade" and data.get("e") == "aggTrade":
@@ -202,6 +216,8 @@ def audit(path):
                 expected = {"depth", "trade", "old", "sessions", "interruptions"}
                 if meta["market"] == "usdt_perpetual":
                     expected |= {"mark", "liquidation"}
+                    if type(summary) is dict and ("oi" in summary or "oi_errors" in summary):
+                        expected |= {"oi", "oi_errors"}
                 require(type(summary) is dict and set(summary) == expected
                         and all(integer(x) for x in summary.values()), "invalid summary")
                 require(summary["sessions"] == session and summary["interruptions"] == counts["session_error"],
@@ -210,7 +226,11 @@ def audit(path):
                         and summary["depth"] + summary["trade"] + summary["old"] <= counts["raw_depth"] + counts["raw_trade"],
                         "accepted counters exceed archived input")
                 if meta["market"] == "usdt_perpetual":
-                    require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] and summary["depth"] == 0, "futures counters exceed archived input")
+                    require(summary["mark"] <= counts["raw_mark"] and summary["liquidation"] <= counts["raw_liquidation"] , "futures counters exceed archived input")
+                    if "oi" in summary:
+                        require(summary["oi"] <= counts["raw_oi"] and summary["oi_errors"] == counts["oi_error"], "OI summary mismatch")
+                    else:
+                        require(summary["depth"] == 0 and not counts["oi"] and not counts["oi_error"], "legacy futures summary mismatch")
                 final = summary
             else:
                 raise AuditError("unknown record kind")
@@ -218,7 +238,7 @@ def audit(path):
     return {"sha256": sha.hexdigest(), "bytes": total_bytes, "records": seq,
             "format": 2, "metadata": meta, "record_counts": dict(counts), "collector_summary": final,
             "wall_clock_backsteps": wall_backsteps, "observed_seconds": (last_mono-start_mono)/1e9,
-            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 if meta["market"] == "usdt_perpetual" else final["depth"] > 0) and final["trade"] > 0,
+            "structural_complete": True, "accepted_market_present": (final.get("mark", 0) > 0 and ("oi" not in final or final["depth"] > 0) if meta["market"] == "usdt_perpetual" else final["depth"] > 0) and final["trade"] > 0,
             "scope": "structural audit only; no independent accepted-event replay, exchange completeness or latency proof"}
 
 

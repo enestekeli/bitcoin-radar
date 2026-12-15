@@ -129,7 +129,7 @@ impl Archive {
 #[derive(Default, Debug)]
 struct Counts {
     depth: u64, trade: u64, old: u64, sessions: u64, interruptions: u64,
-    mark: u64, liquidation: u64,
+    mark: u64, liquidation: u64, oi: u64, oi_errors: u64,
 }
 
 async fn snapshot(client: &reqwest::Client) -> Result<String> {
@@ -269,7 +269,7 @@ async fn main() -> Result<()> {
             } else if venue == "kraken" {
                 timeout(limit,kraken::session(&archive,start,id,&mut counts)).await
             } else if futures {
-                timeout(limit,futures_binance::session(&archive,start,id,&mut counts)).await
+                timeout(limit,futures_binance::session(&client,&archive,start,id,&mut counts)).await
             } else {
                 timeout(limit,binance_session(&client,&archive,start,id,&mut counts)).await
             };
@@ -289,7 +289,7 @@ async fn main() -> Result<()> {
             }
         }
         let mut summary = json!({"depth":counts.depth,"trade":counts.trade,"old":counts.old,"sessions":counts.sessions,"interruptions":counts.interruptions});
-        if futures { summary["mark"] = json!(counts.mark); summary["liquidation"] = json!(counts.liquidation); }
+        if futures { summary["mark"] = json!(counts.mark); summary["liquidation"] = json!(counts.liquidation); summary["oi"] = json!(counts.oi); summary["oi_errors"] = json!(counts.oi_errors); }
         archive.record("run_end",0,wall_ms()?,mono_ns(start),&summary.to_string())?;
         Ok(())
     }.await;
@@ -297,7 +297,7 @@ async fn main() -> Result<()> {
     let bytes = writer.join().map_err(|_| "archive writer panicked")??;
     println!("capture bytes={bytes} counts={counts:?}");
     result?;
-    if (if futures { counts.mark == 0 } else { counts.depth == 0 }) || counts.trade == 0 { return Err("insufficient accepted market events".into()); }
+    if (if futures { counts.mark == 0 || counts.depth == 0 } else { counts.depth == 0 }) || counts.trade == 0 { return Err("insufficient accepted market events".into()); }
     // A successful bounded capture is not proof of complete coverage.
     Ok(())
 }
