@@ -1,0 +1,29 @@
+name: Binance provider reconciliation
+on:
+  push:
+    paths:
+      - 'scripts/binance_reconcile.py'
+      - 'scripts/rust_capture_audit.py'
+      - 'tests/test_binance_reconcile.py'
+      - '.github/workflows/binance-reconcile.yml'
+  pull_request:
+    paths:
+      - 'scripts/binance_reconcile.py'
+      - 'scripts/rust_capture_audit.py'
+      - 'tests/test_binance_reconcile.py'
+      - '.github/workflows/binance-reconcile.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_binance_reconcile.py -v
