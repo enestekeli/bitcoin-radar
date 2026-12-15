@@ -4,7 +4,6 @@ from tradeflow import TradeFlow,profile_key
 from volume_profile import profile
 from microstructure import MicroTape
 from micro_refill import RefillTracker
-from micro_shadow import MicroShadow
 from orderbook import OrderBook
 
 class ReceiptClockTests(unittest.TestCase):
@@ -32,6 +31,22 @@ class ReceiptClockTests(unittest.TestCase):
         r.trade(dict(p="50000",q=".1",m=True),now=stamp)
         self.assertEqual(r.report(now=stamp)["status"],"evaluated")
         self.assertEqual(r.report()["status"],"insufficient")
+    def test_refill_rejects_real_receipt_regression(self):
+        b=OrderBook()
+        b.load_snapshot(dict(lastUpdateId=1,bids=[["50000","1"]],asks=[["50001","1"]]))
+        r=RefillTracker(clock=lambda:99999.)
+        # Exactly representable binary fractions, shared timestamps.
+        for i in range(1,50):
+            b.apply(dict(e="depthUpdate",s="BTCUSDT",U=i+1,u=i+1,b=[],a=[]))
+            r.observe(b,now=i/4)
+        stamp=49/4
+        event=dict(p="50000",q=".1",m=True)
+        r.trade(event,now=stamp)
+        self.assertEqual(r.report(now=stamp)["status"],"evaluated")
+        self.assertEqual(r.report(now=stamp-.25)["status"],"insufficient")
+        r.trade(event,now=stamp-.25)
+        self.assertEqual(r.report(now=stamp)["status"],"insufficient")
+
     def test_profile_cache_bounded_and_equivalent(self):
         profile_key.cache_clear()
         now=[1000.]

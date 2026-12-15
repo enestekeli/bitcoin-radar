@@ -30,10 +30,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: rustup update stable
-      - run: cargo +stable test --locked --manifest-path rust-market-core/Cargo.toml
-      - run: cargo +stable test --locked --release --manifest-path rust-market-core/Cargo.toml
-      - run: cargo +stable build --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_replay
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --manifest-path rust-market-core/Cargo.toml
+      - run: cargo +1.100.1 test --locked --release --manifest-path rust-market-core/Cargo.toml
+      - run: cargo +1.100.1 build --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_replay
       - run: python scripts/rust_book_parity.py --binary ${{ matrix.binary }}
 
-      - run: cargo +stable run --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_bench
+      - run: cargo +1.100.1 run --locked --release --manifest-path rust-market-core/Cargo.toml --bin book_bench

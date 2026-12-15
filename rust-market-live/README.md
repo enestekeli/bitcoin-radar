@@ -1,28 +1,53 @@
-# Native Rust Binance spot capture pilot
+# Native Rust public market capture pilot
 
-Separate opt-in binary; existing Python and Rust offline core remain unchanged.
-Public BTCUSDT Binance combined depth@100ms/aggTrade plus REST snapshot.
-Connect first, buffer depth while asynchronously loading snapshot, apply in
-receipt order, validate sequence, reset on gaps and reconnect with backoff.
-Trade flow starts on each connection. Separate raw exchange timestamps,
-receipt wall milliseconds and process-relative monotonic nanoseconds.
-No API keys, orders or strategy execution.
+Opt-in binary, separate from the Python application. Read-only public feeds.
+No keys, real orders or production eligibility claim.
 
-Usage from repository root:
-    cargo run --release --manifest-path rust-market-live/Cargo.toml -- NEW.jsonl 60
+## Build
 
-Duration 1–3600 seconds, new file only. Archive writer has a bounded queue
-and 512 MiB file budget; queue or disk failure stops capture (partial file may
-remain). Raw text is preserved inside JSONL strings, not rewritten market
-payloads. No compression, disk reserve check, rotation, durable manifest,
-or crash-safe completeness proof yet. Interrupted sessions are marked;
-a process crash may leave no terminal marker. No archive replay importer yet.
-Coarse time checks are not measured one-way latency. Status output is
-sampled, not a trading signal. No claim of continuous coverage or accuracy
-from a successful short run. Network and regional availability unverified.
+    rustup toolchain install 1.100.1 --profile minimal
+    cargo +1.100.1 build --locked --release --manifest-path rust-market-live/Cargo.toml
 
-CI is offline and checks parsing, book bridge/gap, raw archive round-trip and
-compilation on Windows/Linux. First CI generates and uploads a dependency
-lockfile; commit and review that lockfile before promoting this pilot. Until
-then dependency resolution is not reproducible across runs. No live network
-test runs automatically.
+Use the binary in target/release (radar-market-live.exe on Windows).
+Examples below assume it is on PATH. Every output file or directory
+must be new unless an explicit resume command is used.
+
+## Capture
+
+    radar-market-live raw.jsonl 60
+    radar-market-live --multi run-dir 120 binance,binance-futures
+    radar-market-live --rotate new-root 120 3 binance 64
+
+Single capture duration 1–3600s; rotation uses independent sessions
+and is not seamless. Modes: binance, binance-futures, okx, okx-futures,
+bybit, bybit-futures, coinbase, kraken, hyperliquid, deribit-options.
+Coverage differs by source; sampled books, liquidations and options
+must not be interpreted as complete executable liquidity.
+
+Raw V2 preserves provider payloads with receipt wall and relative
+monotonic timestamps, session markers and bounded storage. The
+asynchronous normalization/quality worker can fail independently.
+Interrupted files may lack a terminal marker. Never infer completeness
+from file presence.
+
+## Validate
+
+    python scripts/rust_capture_audit.py raw.jsonl
+    radar-market-live --normalize raw.jsonl normalized.jsonl
+    python scripts/verify_normalization.py raw.jsonl normalized.jsonl
+    radar-market-live --quality normalized.jsonl quality.json
+
+Further commands and limitations:
+
+- [Supervisor](SUPERVISOR.md), [rotation/recovery](ROTATION.md), [storage](STORAGE.md)
+- [Archive](ARCHIVE.md), [normalization](NORMALIZE.md), [lineage](PROVENANCE.md)
+- [Live quality](LIVE_QUALITY.md), [telemetry](LIVE_TELEMETRY.md)
+- [Clock probes](CLOCK_PROBE.md), [host clock](HOST_CLOCK.md)
+- [Trade reconciliation](RECONCILIATION.md), [book parity](BOOK_PARITY.md)
+- [Loss regimes](LOSS_REGIMES.md), [instrument metadata](INSTRUMENT_META.md), [FX](FX.md)
+- [Cross venue](CROSS_VENUE.md), [Windows diagnostics](WINDOWS_DIAGNOSTICS.md)
+- [Reliability benchmark](RELIABILITY_BENCH.md), [CI policy](CI_POLICY.md)
+
+Linux/Windows offline CI uses a committed Cargo.lock. Synthetic stress
+tests do not measure live network throughput, capture completeness or
+order execution. Real exchange validation is still outstanding.

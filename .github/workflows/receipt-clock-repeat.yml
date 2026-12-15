@@ -1,0 +1,39 @@
+name: Receipt clock regression repeat
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'micro_refill.py'
+      - 'microstructure.py'
+      - 'tradeflow.py'
+      - 'orderbook.py'
+      - 'tests/test_micro_receipt_clock.py'
+      - '.github/workflows/receipt-clock-repeat.yml'
+  pull_request:
+    paths:
+      - 'micro_refill.py'
+      - 'microstructure.py'
+      - 'tradeflow.py'
+      - 'orderbook.py'
+      - 'tests/test_micro_receipt_clock.py'
+      - '.github/workflows/receipt-clock-repeat.yml'
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        seed: ['0', '42', '12345']
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONHASHSEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_micro_receipt_clock.py -v
+      - run: python -m unittest discover -s tests -p test_micro_refill.py -v

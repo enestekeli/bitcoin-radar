@@ -1,0 +1,37 @@
+name: Rust formatting audit (advisory)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rust-market-live/src/**'
+      - 'rust-market-core/src/**'
+      - '.github/workflows/rust-format-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - name: Record existing formatting debt
+        shell: bash
+        run: |
+          set +e
+          cargo +1.100.1 fmt --all --manifest-path rust-market-live/Cargo.toml -- --check > rustfmt-live.txt 2>&1
+          live=$?
+          cargo +1.100.1 fmt --all --manifest-path rust-market-core/Cargo.toml -- --check > rustfmt-core.txt 2>&1
+          core=$?
+          set -e
+          echo "Rustfmt advisory (0 = clean, 1 = differences or format error)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Live: $live; Core: $core" >> "$GITHUB_STEP_SUMMARY"
+          echo "Live diff sections: $(grep -c '^Diff in ' rustfmt-live.txt || true)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Core diff sections: $(grep -c '^Diff in ' rustfmt-core.txt || true)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$live" -ne 0 ] || [ "$core" -ne 0 ]; then
+            echo "::warning::Rustfmt audit is not clean; inspect artifact. Advisory only."
+          fi
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-advisory
+          path: rustfmt-*.txt

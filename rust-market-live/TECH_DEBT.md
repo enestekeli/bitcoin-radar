@@ -43,3 +43,32 @@ bit-for-bit binary equivalence across targets. Explicit dependency
 updates require a deliberate lock change and normal CI.
 The older core-only CI still uses stable; full formatting and flaky
 test root cause remain open.
+
+## Stage C
+
+Stage B all six workflows passed (including 100M synthetic stress).
+Live Linux 82 tests passed; committed lock SHA256 matched the original
+CI export. Core CI now uses the same pinned Rust 1.100.1.
+
+Historical failures identified: Tests runs 49162586146 and
+49162548201 both failed test_refill_receipt_clock, comparing literal
+12.2 to the last depth receipt 61*.2. The latter is slightly greater
+in binary floating point. The current branch already shares the
+receipt timestamp in that fixture. Do not add a tolerance that would
+accept real time regressions. Add an exact binary-fraction regression
+fixture for an actual backward receipt. Six Linux/Windows/hash-seed
+combinations independently run receipt-clock and refill tests;
+no hidden retries or weakening of assertions. This identifies a
+documented historical failure, not necessarily every flaky test.
+
+Another historical failure, cross-sectional development run
+49168737275, reported SOLUSDT failed while other symbols completed.
+The log does not identify its underlying cause; it is not classified
+as the receipt-clock bug.
+
+Root README simplified, old text preserved verbatim in
+README_HISTORY.md. Native README updated to current pilot commands
+and limitations. Rustfmt advisory workflow measures existing debt
+and uploads the diff, explicitly does not enforce formatting yet.
+Full mechanical formatting and any other unidentified flakes
+remain open; no engine or research strategy code changed in Stage C.
