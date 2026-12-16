@@ -5,6 +5,8 @@ on:
     paths:
       - 'scripts/market_dataset.py'
       - 'scripts/market_catalog.py'
+      - 'scripts/capture_bundle.py'
+      - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
       - 'scripts/rust_capture_audit.py'
       - 'tests/test_market_dataset.py'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'scripts/market_dataset.py'
       - 'scripts/market_catalog.py'
+      - 'scripts/capture_bundle.py'
+      - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
       - 'scripts/rust_capture_audit.py'
       - 'tests/test_market_dataset.py'
@@ -37,3 +41,4 @@ jobs:
       - run: python -c "import duckdb,polars; print(duckdb.__version__,polars.__version__)"
       - run: python -m unittest discover -s tests -p test_market_dataset.py -v
       - run: python -m unittest discover -s tests -p test_verify_normalization.py -v
+      - run: python -m unittest discover -s tests -p test_capture_bundle.py -v

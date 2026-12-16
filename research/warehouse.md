@@ -81,3 +81,26 @@ with catalog hash, per-capture manifest digests and Parquet hash.
 Full rehashing is deliberately conservative and can be slow. Assumes
 trusted local files and stopped writers; before/after hashes do not
 prevent concurrent malicious substitution. No actual live benchmark.
+
+## P2.3a — stopped multi-source capture verification and sidecar recovery
+
+    python scripts/capture_bundle.py diagnostics/run-.../capture NEW_VERIFICATION
+    python scripts/capture_bundle.py diagnostics/run-.../capture NEW_RECOVERY --rebuild-with rust-market-live/target/release/radar-market-live.exe
+
+Checks fixed mode identities, run/report aggregate counts, each complete
+raw archive's structural audit and collector/telemetry counters, and
+historical normalized lineage including reported prefix digest.
+Optional --expect-implementation pins the normalizer fingerprint.
+Missing, incomplete or inconsistent sidecars may be rebuilt from
+complete audited raw into a new external directory using the supplied
+trusted executable (600s per source). Never overwrite old bytes or
+rewrite live success/failure. Incomplete raw is not synthesized or
+normalized as complete. If the historical report lacks raw provenance,
+the rebuilt raw digest is newly computed, not a historical hash check.
+Manifest last; absent manifest means incomplete. Exit 0 means all
+sources have structurally verified raw and zero-rejection normalized
+observations with accepted samples; exit 2 means degraded/incomplete,
+exit 1 invalid bundle/output error. Interruptions, stale streams,
+duplicate exchange events, clock quality and independent market parity
+are separate gates, not proven by this tool. Uses stopped, trusted local
+files; not protection against concurrent malicious substitution.
