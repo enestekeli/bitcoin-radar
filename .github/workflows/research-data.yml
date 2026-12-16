@@ -5,6 +5,10 @@ on:
     paths:
       - 'scripts/market_dataset.py'
       - 'scripts/market_catalog.py'
+      - 'scripts/market_book_replay.py'
+      - 'scripts/binance_book_parity.py'
+      - 'scripts/binance_reconcile.py'
+      - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
       - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
@@ -16,6 +20,10 @@ on:
     paths:
       - 'scripts/market_dataset.py'
       - 'scripts/market_catalog.py'
+      - 'scripts/market_book_replay.py'
+      - 'scripts/binance_book_parity.py'
+      - 'scripts/binance_reconcile.py'
+      - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
       - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
@@ -42,3 +50,4 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_dataset.py -v
       - run: python -m unittest discover -s tests -p test_verify_normalization.py -v
       - run: python -m unittest discover -s tests -p test_capture_bundle.py -v
+      - run: python -m unittest discover -s tests -p test_market_book_replay.py -v

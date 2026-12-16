@@ -104,3 +104,29 @@ exit 1 invalid bundle/output error. Interruptions, stale streams,
 duplicate exchange events, clock quality and independent market parity
 are separate gates, not proven by this tool. Uses stopped, trusted local
 files; not protection against concurrent malicious substitution.
+
+## P2.4 — causal top-N Binance book export
+
+    python scripts/market_book_replay.py RAW NORMALIZED NEW_BOOK_DIR --top 20
+
+Independent structural audit and revision-2 lineage verification (no mapping
+rejections), then replay raw depth using the existing spot and USD-M parity
+state machines. Snapshot alone is not ready; a valid bridge must be applied.
+All buffered updates become observable at snapshot receipt, with at most one
+state emitted at that boundary. The original last applied depth receipt is
+retained separately; old deltas do not refresh it. Export state per book
+observation and session boundary, with no levels in warming_up, invalid,
+stale, uncovered or closed states. A 2s monotonic freshness limit and original
+snapshot price band gate the requested top-N; no unknown-tail zero fill.
+A gap invalidates the current session, never silently resumes. Top 1..100
+exact fixed8 integer prices/quantities, new directory, 1M rows/2GiB limit,
+manifest last with input/output SHA256, depth count comparison, interruption
+and replay failure counters. Exit 0 means replay checks passed, 2 means
+inconclusive/degraded, 1 means invalid input/output. Does not verify accepted
+trade events or full collector validation, compare independent REST parity,
+or certify feature eligibility. Receipt boundary is only the lower bound
+on availability, not measured processing completion. Consumers must apply
+delay, check age at query time and never forward-fill across closed/invalid
+states; shared-clock joins across captures remain prohibited. Spot and USD-M
+only. JSONL correctness baseline, no throughput claim; Parquet integration,
+cross-source gating and microstructure features are separate work.
