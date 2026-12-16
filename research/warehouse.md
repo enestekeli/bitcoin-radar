@@ -156,3 +156,30 @@ Exit 0 permits development feature extraction only, 2 blocks it, 1 invalid
 inputs/output. Missing manifest means incomplete. Hashes are integrity
 checks for stopped trusted files, not authentication. Actual live feature
 benchmark, independent parity and statistical evaluation remain open.
+
+## P3.2a — signed notional trade-flow imbalance
+
+    python scripts/market_trade_features.py RAW NORMALIZED NEW_TRADE_FEATURE_DIR
+
+Binance BTCUSDT spot and USD-M only. Independently parse raw aggregate
+trade identity, exact fixed8 price/quantity and buyer-is-maker direction;
+compare with the normalized row, including units, times and optional
+normal quantity. Total aggregate quantity is used, not normal quantity
+as a substitute. Fixed16 USDT notional (price * quantity); exact integer
+strings for buy, sell, gross and signed volume, and ratio numerator/
+denominator for TFI = signed/gross. A zero gross has undefined TFI.
+1s/5s/30s receipt windows (left open, right closed), full warmup, reset
+on session change or stale trade gap >15s. Strict consecutive aggregate
+IDs as a conservative development screen; a gap is candidate missing
+data, not proven loss (especially futures); duplicate/regressed IDs
+are blocked. Whole capture is blocked for interruptions, malformed
+raw, backsteps, mapping disagreements, ID discontinuity or accepted
+trade count mismatch. No imputation and no CVD accumulation.
+Every raw receipt boundary has one output row, allowing exact raw_seq
+joins with same-capture book features; no future selection, no trade
+direction inference from book. No independent completeness/parity,
+execution, or holdout claim. Input hash checks in both passes, new
+output directory, manifest last, max 100k window events, 1M output rows,
+2GiB output. Exit 0 means development extraction allowed, 2 blocked,
+1 invalid input/output. Actual cross-feature dataset assembly and
+statistical study remain separate.
