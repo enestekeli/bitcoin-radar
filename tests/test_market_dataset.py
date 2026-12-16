@@ -38,8 +38,8 @@ class DatasetTests(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.root=Path(t.name)
 
-    def fixture(self,trades=True,rejected=False,extra=()):
-        meta=dict(venue="binance",market="spot",symbol="BTCUSDT",requested_seconds=60)
+    def fixture(self,trades=True,rejected=False,extra=(),venue='binance',market='spot'):
+        meta=dict(venue=venue,market=market,symbol="BTCUSDT",requested_seconds=60)
         row=dict(price="100.000000001",quantity="0.01",trade_id="12345678901234567890",
                  exchange_time_ms=1001,source_time=1001,side="buy",side_role="maker",taker_side="sell",
                  price_unit="USDT_per_BTC",quantity_unit="BTC")
@@ -134,6 +134,58 @@ class DatasetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(raw,norm,out)
         self.assertFalse((out/"manifest.json").exists())
+
+    def test_catalog_union_and_filters(self):
+        from market_catalog import build as catalog_build, inspect as catalog_inspect, export
+        import duckdb
+        a=self.root/"a"
+        b=self.root/"b's dataset"
+        build(*self.fixture(),a)
+        build(*self.fixture(venue="bybit",market="usdt_perpetual"),b)
+        cat=self.root/"catalog.json"
+        m=catalog_build(cat,[b,a])
+        self.assertEqual(catalog_inspect(cat)[0],m)
+        self.assertEqual(len(m["captures"]),2)
+        out=self.root/"export"
+        self.assertEqual(export(cat,"trades",out)["rows"],4)
+        con=duckdb.connect()
+        try:
+            rows=con.execute("SELECT venue,market,count(*),count(DISTINCT raw_seq),count(DISTINCT capture_id) FROM read_parquet(?) GROUP BY venue,market ORDER BY venue",[str(out/"data.parquet")]).fetchall()
+            self.assertEqual(rows,[("binance","spot",2,1,1),("bybit","usdt_perpetual",2,1,1)])
+            self.assertEqual(con.execute("SELECT count(DISTINCT capture_id),count(DISTINCT receipt_mono_ns),count(DISTINCT trade_id) FROM read_parquet(?)",[str(out/"data.parquet")]).fetchone(),(2,1,2))
+        finally:
+            con.close()
+        self.assertEqual(export(cat,"trades",self.root/"filtered",venue="bybit")["rows"],2)
+        self.assertEqual(export(cat,"book_frames",self.root/"empty-export")["rows"],0)
+        with self.assertRaises(ValueError):
+            export(cat,"trades",self.root/"capped",max_rows=3)
+        self.assertFalse((self.root/"capped").exists())
+        with self.assertRaises(ValueError):
+            export(cat,"trades",self.root/"unknown",venue="missing")
+        with self.assertRaises(FileExistsError):
+            export(cat,"trades",out)
+        with self.assertRaises(FileExistsError):
+            catalog_build(cat,[a,b])
+
+    def test_catalog_duplicates_and_changed_input(self):
+        from market_catalog import build as catalog_build, inspect as catalog_inspect, export
+        a=self.root/"a"
+        b=self.root/"b"
+        raw,norm=self.fixture()
+        build(raw,norm,a)
+        build(raw,norm,b)
+        cat=self.root/"catalog.json"
+        with self.assertRaises(ValueError):
+            catalog_build(cat,[a,b])
+        self.assertFalse(cat.exists())
+        catalog_build(cat,[a])
+        with (a/"manifest.json").open("ab") as f:
+            f.write(b"\n")
+        with self.assertRaises(ValueError):
+            catalog_inspect(cat)
+        with self.assertRaises(ValueError):
+            export(cat,"trades",self.root/"bad")
+        self.assertFalse((self.root/"bad").exists())
 
     def test_no_trades(self):
         raw,norm=self.fixture(trades=False)

@@ -54,3 +54,30 @@ from missing values. Per-table caps 10M rows, no throughput guarantee.
 Schema-1 inspect compatibility remains; no in-place upgrade.
 Options remain in observations. No reconstructed books, cross-venue
 joins, feature computation, actual coverage or market execution claim.
+
+## P2.3 — verified multi-capture catalog
+
+    python scripts/market_catalog.py build catalog.json DATASET_A DATASET_B
+    python scripts/market_catalog.py inspect catalog.json
+    python scripts/market_catalog.py export catalog.json trades NEW_EXPORT --venue binance --market spot
+
+Catalog references 1..128 schema-2 datasets by resolved absolute local
+paths (not portable if moved). Full existing dataset inspection at
+catalog creation and before/after export; manifest byte digest and
+raw/normalized lineage hashes pinned. Duplicate raw or normalized
+capture hashes rejected even across copied directories. No claim of
+deduplication across different overlapping captures. Six fixed
+projection tables can be exported as ZSTD Parquet with capture ID
+(normalized hash), raw hash, venue, market and symbol prepended.
+Optional exact source filters; no arbitrary SQL from CLI. Strict
+column schema equality, bounded row count (default/max 10M per export),
+per-capture Polars row-count reconciliation including empty tables.
+Ordering is capture ID, raw sequence and row/level index, NOT a
+shared clock or chronological order. Monotonic times are local to
+each capture. No FX conversion, cross-market aggregation, unit
+normalization, join or accepted order-book replay.
+New catalog file/export directory only; export manifest written last
+with catalog hash, per-capture manifest digests and Parquet hash.
+Full rehashing is deliberately conservative and can be slow. Assumes
+trusted local files and stopped writers; before/after hashes do not
+prevent concurrent malicious substitution. No actual live benchmark.
