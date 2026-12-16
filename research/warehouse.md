@@ -231,3 +231,20 @@ never settled payment; no period inferred. No FX, rate annualization,
 borrow/margin or execution assumptions. Hyperliquid/Deribit not compared.
 Output manifests pin raw, normalized, grid and generated Binance replay.
 Real coverage and independent exchange-time validation remain open.
+
+## P3.4 — five-second absorption/resistance proxy
+
+    python scripts/market_absorption.py RAW NORMALIZED NEW_ABSORPTION_DIR
+
+Binance BTCUSDT spot/USD-M only. Require independent raw/normalized trade
+validation and consecutive aggregate IDs, complete clean book replay.
+Fixed nonoverlapping 5s windows starting 1s after run origin, trades in
+[start,end), quotes strictly before each grid boundary, fresh at all six
+1s points (500ms max age). No crossing non-ready state or session/anchor
+change between grid ticks; >2s applied-depth gap breaks coverage.
+Exact gross >=10k USDT, >=10 aggregate observations, |TFI| >=3/5, and
+absolute mid move <=1bp define directional resistance proxy. Thresholds
+fixed development choices, not calibrated. No hidden-order inference,
+and never label before end boundary. Includes exact signed flow, endpoint
+mid return and lineage; windows blocked for coverage retain diagnostic
+flow but no price-based label. No future target or profit claim.

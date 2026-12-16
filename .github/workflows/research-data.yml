@@ -10,6 +10,8 @@ on:
       - 'scripts/market_trade_features.py'
       - 'scripts/market_lead_lag.py'
       - 'scripts/market_cross_study.py'
+      - 'scripts/market_absorption.py'
+      - 'tests/test_market_absorption.py'
       - 'tests/test_market_cross_study.py'
       - 'tests/test_market_lead_lag.py'
       - 'tests/test_market_trade_features.py'
@@ -33,6 +35,8 @@ on:
       - 'scripts/market_trade_features.py'
       - 'scripts/market_lead_lag.py'
       - 'scripts/market_cross_study.py'
+      - 'scripts/market_absorption.py'
+      - 'tests/test_market_absorption.py'
       - 'tests/test_market_cross_study.py'
       - 'tests/test_market_lead_lag.py'
       - 'tests/test_market_trade_features.py'
@@ -71,3 +75,4 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_trade_features.py -v
       - run: python -m unittest discover -s tests -p test_market_lead_lag.py -v
       - run: python -m unittest discover -s tests -p test_market_cross_study.py -v
+      - run: python -m unittest discover -s tests -p test_market_absorption.py -v
