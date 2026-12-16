@@ -1,0 +1,36 @@
+name: Funding basis carry development
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  carry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m bitcoin_radar.research.carry_research --data-root carry_research_data
+      - name: Verify completed research journal
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bitcoin_radar.research.registry import verify
+          root=Path("carry_research_data")
+          reports=list(root.glob("carry-*.json"))
+          assert len(reports)==1
+          report=reports[0]
+          journal=root/"registry"/(report.stem.removeprefix("carry-")+".jsonl")
+          result=verify(journal,report)
+          assert result["status"]=="completed",result
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carry-development
+          path: |
+            carry_research_data/carry-*.json
+            carry_research_data/registry/*.jsonl
+          retention-days: 30

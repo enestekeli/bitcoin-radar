@@ -2,7 +2,7 @@
 from importlib.resources import files
 from pathlib import Path
 
-NAMES = frozenset(["prospective-v1.json","prospective-v2.json","quant_protocol.json","cost-stress-v1.json","cross-section-dev-v1.json","perp-direction-development-v1.json","selector-development-v1.json","liquidity-horizon-development-v1.json"])
+NAMES = frozenset(["prospective-v1.json","prospective-v2.json","quant_protocol.json","cost-stress-v1.json","cross-section-dev-v1.json","perp-direction-development-v1.json","selector-development-v1.json","liquidity-horizon-development-v1.json","funding-basis-carry-development-v1.json"])
 
 def is_checkout(root):
     root = Path(root)

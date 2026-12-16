@@ -182,7 +182,7 @@ def basis(spot,perp,grid_wall_ms):
         # observation, but no scheduled funding estimate is emitted.
         estimated=None
     else:
-        estimated=rate
+        estimated=rate if rate is not None and rate.get("raw_seq")==schedule.get("raw_seq") and rate.get("raw_seq") is not None else None
     return {"mid_basis_fraction":ratio(p["mid_twice_fixed8"]-s["mid_twice_fixed8"],s["mid_twice_fixed8"])
             if s is not None and p is not None else None,
             "mark_index_premium_fraction":ratio(mark["value"]-index["value"],index["value"])

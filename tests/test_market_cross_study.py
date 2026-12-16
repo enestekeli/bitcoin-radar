@@ -41,8 +41,8 @@ class CrossStudyTests(unittest.TestCase):
         spot={"quote":q(200)}
         perp={"quote":q(202),"metrics":{
             "mark_price":{"value":102},"index_or_oracle_price":{"value":100},
-            "funding_rate_fraction":{"value":exact_rate("-0.0001")},
-            "next_funding_ms":{"value":2000}}}
+            "funding_rate_fraction":{"value":exact_rate("-0.0001"),"raw_seq":1},
+            "next_funding_ms":{"value":2000,"raw_seq":1}}}
         b=basis(spot,perp,1000)
         self.assertEqual(b["mid_basis_fraction"],{"numerator":"2","denominator":"200"})
         self.assertEqual(b["mark_index_premium_fraction"],{"numerator":"2","denominator":"100"})

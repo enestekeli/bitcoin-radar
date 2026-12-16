@@ -1,0 +1,16 @@
+{
+  "protocol": "funding-basis-carry-development-v1",
+  "symbol": "BTCUSDT",
+  "start": "2024-11-01",
+  "end": "2024-12-01",
+  "entry_hour_utc": 1,
+  "exit_hour_utc": 23,
+  "funding_hours_utc": [
+    8,
+    16
+  ],
+  "fee_bps_per_leg": 10,
+  "slippage_bps_per_leg": 5,
+  "position": "long spot / short USD-M perpetual, equal BTC quantity",
+  "scope": "development only; fixed always-on carry benchmark; no threshold tuning or holdout"
+}

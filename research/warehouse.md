@@ -248,3 +248,20 @@ fixed development choices, not calibrated. No hidden-order inference,
 and never label before end boundary. Includes exact signed flow, endpoint
 mid return and lineage; windows blocked for coverage retain diagnostic
 flow but no price-based label. No future target or profit claim.
+
+## P3.5b — fixed historical carry benchmark
+
+    python -m bitcoin_radar.research.carry_research --data-root NEW_CARRY_DATA
+
+Separate frozen November 2024 development study. Existing checksum-verified
+hourly spot/perp/mark and settled funding archives, complete UTC coverage,
+no holdout. Daily equal-BTC long spot/short perp at 01:00, close 23:00,
+settlements at 08:00/16:00 (actual source timestamp retained). Short receives
+positive rates and pays negative rates, scheduled hourly mark-open as payment
+price proxy. Basis PnL, funding, fees (10bps/leg), slippage (5bps/leg) and
+net before capital costs separately recorded. Four-leg turnover, contrast
+with identical positions excluding funding. Exact rational math on existing
+loaders' decimal representations (loaders already parse floats). No
+directional strategy, borrowing/capital/margin/liquidation or executable
+carry claim. Journal binds protocol, inputs and report; manual historical
+workflow separates external data failures from deterministic tests.
