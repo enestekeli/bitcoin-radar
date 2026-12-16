@@ -133,6 +133,47 @@ fn decode_mode(raw:&str,now:u64,linear:bool)->Result<Frame>{
     }
 }
 
+// Valid data can race the subscription acknowledgement. Raw frames have already
+// been archived with original receipt times; only their validated counts are staged.
+// No market counts escape a rejected, expired or unacknowledged subscription.
+const PRE_ACK_FRAMES:usize=4096;
+#[derive(Default)]
+struct Subscription{
+    ack:bool,ticker_ready:bool,pending:Counts,pending_frames:usize,
+}
+impl Subscription{
+    fn frame(&mut self,frame:Frame,counts:&mut Counts)->Result<()>{
+        if frame==Frame::Ack{
+            if !self.ack{
+                counts.depth+=self.pending.depth;counts.trade+=self.pending.trade;
+                counts.mark+=self.pending.mark;counts.index+=self.pending.index;
+                counts.funding+=self.pending.funding;counts.oi+=self.pending.oi;
+                counts.liquidation+=self.pending.liquidation;
+                self.pending=Counts::default();self.pending_frames=0;self.ack=true;
+            }
+            return Ok(());
+        }
+        if frame==Frame::Pong{return Ok(());}
+        if !self.ack&&self.pending_frames>=PRE_ACK_FRAMES{return Err("Bybit pre-ack frame limit".into());}
+        if let Frame::Ticker{snapshot,..}=&frame{
+            if !*snapshot&&!self.ticker_ready{return Err("Bybit ticker delta before snapshot".into());}
+            self.ticker_ready=true;
+        }
+        let dest=if self.ack{counts}else{&mut self.pending};
+        match frame{
+            Frame::Book=>dest.depth+=1,
+            Frame::Trades=>dest.trade+=1,
+            Frame::Ticker{mark,index,funding,oi,..}=>{
+                dest.mark+=u64::from(mark);dest.index+=u64::from(index);
+                dest.funding+=u64::from(funding);dest.oi+=u64::from(oi);
+            }
+            Frame::Liquidations=>dest.liquidation+=1,
+            Frame::Ack|Frame::Pong=>unreachable!(),
+        }
+        if !self.ack{self.pending_frames+=1;}
+        Ok(())
+    }
+}
 #[cfg(test)]
 fn decode(raw:&str,now:u64)->Result<Frame>{decode_mode(raw,now,false)}
 
@@ -146,8 +187,7 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
     let mut heartbeat=interval(Duration::from_secs(20));
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     heartbeat.tick().await;
-    let mut ack=false;
-    let mut ticker_ready=false;
+    let mut subscription=Subscription::default();
     let mut ping:Option<Instant>=None;
     let mut last_wall=None;
     let mut last_message=Instant::now();
@@ -161,7 +201,7 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
                 ping=Some(Instant::now());
             }
             _=check.tick()=>{
-                if !ack&&began.elapsed()>=Duration::from_secs(10){return Err("Bybit subscription timeout".into());}
+                if !subscription.ack&&began.elapsed()>=Duration::from_secs(10){return Err("Bybit subscription timeout".into());}
                 if ping.is_some_and(|p|p.elapsed()>=Duration::from_secs(5)){return Err("Bybit pong timeout".into());}
                 if last_message.elapsed()>=Duration::from_secs(30){return Err("Bybit idle timeout".into());}
             }
@@ -176,20 +216,11 @@ pub(super) async fn session(archive:&Archive,start:Instant,id:u64,counts:&mut Co
                         let _handling=archive.telemetry.handler(start,mono);
                         if raw.len()>MAX_FRAME{return Err("Bybit frame too large".into());}
                         archive.record("event",id,wall,mono,raw.as_str())?;
-                        match decode_mode(raw.as_str(),wall,linear)?{
-                            Frame::Ack=>ack=true,
-                            Frame::Pong=>ping=None,
-                            Frame::Book if ack=>counts.depth+=1,
-                            Frame::Trades if ack=>counts.trade+=1,
-                            Frame::Ticker{snapshot,mark,index,funding,oi} if ack=>{
-                                if !snapshot&&!ticker_ready{return Err("Bybit ticker delta before snapshot".into());}
-                                ticker_ready=true;
-                                counts.mark+=u64::from(mark);counts.index+=u64::from(index);
-                                counts.funding+=u64::from(funding);counts.oi+=u64::from(oi);
-                            }
-                            Frame::Liquidations if ack=>counts.liquidation+=1,
-                            _=>return Err("Bybit data before ack".into()),
+                        if !subscription.ack&&began.elapsed()>=Duration::from_secs(10){
+                            return Err("Bybit subscription timeout".into());
                         }
+                        let frame=decode_mode(raw.as_str(),wall,linear)?;
+                        if frame==Frame::Pong{ping=None;}else{subscription.frame(frame,counts)?;}
                     }
                     Message::Ping(_)=>{timeout(Duration::from_secs(2),ws.flush()).await??;}
                     Message::Pong(_)=>{}
@@ -235,6 +266,33 @@ mod tests{
         assert_eq!(decode_mode(l,1000,true).unwrap(),Frame::Liquidations);
         assert!(decode(l,1000).is_err());
         assert!(decode_mode(&l.replace("Buy","long"),1000,true).is_err());
+    }
+    #[test] fn data_before_ack_is_committed_once_after_matching_success(){
+        let mut sub=Subscription::default();let mut counts=Counts::default();
+        sub.frame(decode(B,1000).unwrap(),&mut counts).unwrap();
+        sub.frame(decode(T,1000).unwrap(),&mut counts).unwrap();
+        sub.frame(Frame::Ticker{snapshot:true,mark:true,index:true,funding:true,oi:true},&mut counts).unwrap();
+        sub.frame(Frame::Ticker{snapshot:false,mark:false,index:false,funding:false,oi:true},&mut counts).unwrap();
+        sub.frame(Frame::Liquidations,&mut counts).unwrap();
+        assert_eq!((counts.depth,counts.trade,counts.mark,counts.oi,counts.liquidation),(0,0,0,0,0));
+        assert!(decode(r#"{"op":"subscribe","req_id":"wrong","success":true}"#,0).is_err());
+        assert!(decode(r#"{"op":"subscribe","req_id":"radar-spot","success":false}"#,0).is_err());
+        let ack=||decode(r#"{"op":"subscribe","req_id":"radar-spot","success":true}"#,0).unwrap();
+        sub.frame(ack(),&mut counts).unwrap();sub.frame(ack(),&mut counts).unwrap();
+        assert_eq!((counts.depth,counts.trade,counts.mark,counts.index,counts.funding,counts.oi,counts.liquidation),(1,1,1,1,1,2,1));
+        sub.frame(Frame::Trades,&mut counts).unwrap();assert_eq!(counts.trade,2);
+    }
+    #[test] fn pre_ack_limit_and_delta_before_snapshot_fail_closed(){
+        let mut sub=Subscription::default();let mut counts=Counts::default();
+        assert!(sub.frame(Frame::Ticker{snapshot:false,mark:true,index:false,funding:false,oi:false},&mut counts).is_err());
+        assert!(!sub.ticker_ready);
+        for _ in 0..PRE_ACK_FRAMES{sub.frame(Frame::Book,&mut counts).unwrap();}
+        assert!(sub.frame(Frame::Trades,&mut counts).is_err());
+        assert_eq!((counts.depth,counts.trade),(0,0));
+        // Session returns on the first error; dropping pending state cannot change counts.
+        drop(sub);assert_eq!(counts.depth,0);
+        let mut fresh=Subscription::default();fresh.frame(Frame::Ack,&mut counts).unwrap();
+        assert!(fresh.frame(Frame::Ticker{snapshot:false,mark:true,index:false,funding:false,oi:false},&mut counts).is_err());
     }
     #[test] fn controls(){
         assert_eq!(decode(r#"{"op":"subscribe","req_id":"radar-spot","success":true}"#,0).unwrap(),Frame::Ack);

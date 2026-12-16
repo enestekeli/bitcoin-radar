@@ -48,7 +48,11 @@ fn decode(raw:&str,now:u64)->Result<Frame>{
     if data.is_empty()||data.len()>1000||(ch!=1&&data.len()!=1){return Err("invalid OKX swap batch".into());}
     let mut trade_ids=HashSet::new();
     for d in data{
-        ts(string(d,"ts")?,now)?;
+        let stamp=string(d,"ts")?;
+        // Preserve the original validation threshold. Record channel and signed
+        // observed age so stale metric snapshots can be distinguished from trades.
+        ts(stamp,now).map_err(|e|format!("OKX swap {} timestamp: {e}; age_ms={}",
+            CHANNELS[ch],stamp.parse::<u64>().map(|t|(i128::from(now)-i128::from(t)).to_string()).unwrap_or_else(|_|"invalid".into())))?;
         if ch!=0&&string(d,"instId")?!=instrument(ch){return Err("wrong OKX swap row instrument".into());}
         if d.get("instType").is_some_and(|x|x.as_str()!=Some("SWAP")){return Err("wrong OKX swap market type".into());}
         match ch {
@@ -158,7 +162,11 @@ mod tests{
         assert_eq!(decode(&m,1000).unwrap(),Frame::Data(2));
         assert_eq!(decode(&i,1000).unwrap(),Frame::Data(3));
         assert!(decode(&i.replace("BTC-USDT","BTC-USDT-SWAP"),1000).is_err());
-        assert!(decode(&m,40000).is_err());
+        let error=decode(&m,40000).unwrap_err().to_string();
+        assert!(error.contains("mark-price"));assert!(error.contains("age_ms=39000"));
+        let error=decode(&i,0).err();assert!(error.is_none());
+        let future=i.replace("1000","7000");let error=decode(&future,1000).unwrap_err().to_string();
+        assert!(error.contains("index-tickers"));assert!(error.contains("age_ms=-6000"));
     }
     #[test]fn snapshot_trade_and_ack(){
         let b=msg(0,json!({"bids":[["99","2","0","1"]],"asks":[["101","3","0","1"]],"ts":"1000"}));
