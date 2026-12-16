@@ -130,3 +130,29 @@ delay, check age at query time and never forward-fill across closed/invalid
 states; shared-clock joins across captures remain prohibited. Spot and USD-M
 only. JSONL correctness baseline, no throughput claim; Parquet integration,
 cross-source gating and microstructure features are separate work.
+
+## P2.5a / P3.1a — development book quality gate and L1 features
+
+    python scripts/market_book_features.py RAW NORMALIZED BOOK_DIR NEW_FEATURE_DIR
+
+Recheck raw structural audit, normalized lineage and book manifest/file
+digests; align every exported book row to its raw receipt and require all
+depth/snapshot/session boundaries. Block all feature values for interrupted
+captures, malformed raw, wall backsteps, mapping/replay failures, or depth
+counter disagreement. Non-ready book rows remain null and reset all state.
+Development-only; no assertion of independent exchange parity, calibrated
+time, holdout eligibility, trading readiness or positive strategy edge.
+Microprice = (ask * bid size + bid * ask size) / total size; L1 imbalance
+= (bid size - ask size) / total size. Exact integer/rational strings.
+Best-level OFI uses price-conditioned changes of displayed quantities,
+in fixed8 BTC units; 1s and 5s receipt-availability windows are open on
+the left, closed on the right, and null until a continuous baseline spans
+the full horizon. First ready book is a baseline, not an event. Duplicate
+applied update does not create flow or refresh receipt. Reset on non-ready,
+session/anchor change or more than 2s since preceding applied receipt.
+No forward fill, exchange-time alignment or execution simulation.
+Max 100k changes per window; existing 1M rows/2GiB output limits.
+Exit 0 permits development feature extraction only, 2 blocks it, 1 invalid
+inputs/output. Missing manifest means incomplete. Hashes are integrity
+checks for stopped trusted files, not authentication. Actual live feature
+benchmark, independent parity and statistical evaluation remain open.
