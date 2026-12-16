@@ -88,7 +88,7 @@ try {
         foreach ($copy in @($outCopy,$errCopy)) {
             if ($null -ne $copy) {
                 if (-not $copy.Wait(10000)) { throw 'Redirected log drain timed out.' }
-                $copy.GetAwaiter().GetResult()
+                [void]$copy.GetAwaiter().GetResult()
             }
         }
     } catch { $logError=$_.Exception.Message }

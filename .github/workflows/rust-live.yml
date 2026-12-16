@@ -56,7 +56,11 @@ jobs:
             $code = $LASTEXITCODE
             $summary = Get-ChildItem "$root/failure" -Recurse -Filter host-summary.json | Get-Content -Raw | ConvertFrom-Json
             if ($code -eq 0 -or $null -eq $summary.process_exit_code -or $summary.process_exit_code -ne $code -or $null -ne $summary.log_error) { throw 'Missing failing child status' }
+            Write-Host "Verified $shell success and expected failure status=$code"
           }
+          # The last external command deliberately failed; assertions above
+          # distinguish that expected child failure from a failed smoke test.
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Windows'
         with:

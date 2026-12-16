@@ -75,17 +75,31 @@ fn chain(raw:&str,known:&HashSet<String>)->Result<u64>{
     }
     Ok(seen.len() as u64)
 }
+fn transport_kind(e:&reqwest::Error)->&'static str{
+    if e.is_timeout(){"timeout"}else if e.is_connect(){"connect"}else if e.is_redirect(){"redirect"}else if e.is_body(){"body"}else{"transport"}
+}
+fn http_kind(status:reqwest::StatusCode)->&'static str{
+    match status.as_u16(){401|403|451=>"access_denied",429=>"rate_limited",500..=599=>"server_error",_=>"http_error"}
+}
+// First failed session waits 2s, then 4/8/16/32/60s; bounded even for persistent errors.
+// Only a successfully validated chain resets the streak in the supervisor.
+pub(super) fn retry_delay(streak:u32)->Duration{
+    Duration::from_secs((2u64 << streak.saturating_sub(1).min(5)).min(60))
+}
 async fn fetch(client:&reqwest::Client,method:&str)->Result<String>{
     let url=format!("{ROOT}{method}");
     timeout(Duration::from_secs(8),async{
-        let mut r=client.get(url).query(&[("currency","BTC"),("kind","option")]).send().await?.error_for_status()?;
+        let mut r=client.get(url).query(&[("currency","BTC"),("kind","option")]).send().await
+            .map_err(|e|format!("Deribit {method} request {}: {e}",transport_kind(&e)))?;
+        let status=r.status();
+        if !status.is_success(){return Err(format!("Deribit {method} {} HTTP {}",http_kind(status),status.as_u16()).into());}
         let mut bytes=Vec::new();
-        while let Some(chunk)=r.chunk().await?{
-            if chunk.len()>MAX_BODY-bytes.len(){return Err("Deribit body too large".into());}
+        while let Some(chunk)=r.chunk().await.map_err(|e|format!("Deribit {method} response {}: {e}",transport_kind(&e)))?{
+            if chunk.len()>MAX_BODY-bytes.len(){return Err(format!("Deribit {method} body too large").into());}
             bytes.extend_from_slice(&chunk);
         }
-        Ok(String::from_utf8(bytes)?)
-    }).await?
+        String::from_utf8(bytes).map_err(|e|format!("Deribit {method} invalid UTF-8: {e}").into())
+    }).await.map_err(|_|format!("Deribit {method} total request timeout (8s)"))?
 }
 pub(super) async fn session(client:&reqwest::Client,archive:&Archive,start:Instant,id:u64,counts:&mut Counts)->Result<()>{
     let mut known=HashSet::new();let mut refresh=None;
@@ -129,6 +143,15 @@ mod tests{
         assert!(chain(&C.replace("123.456","-1"),&k).is_err());
         assert!(chain(&C.replace("100000-C","110000-C"),&k).is_err());
         assert!(chain(r#"{"jsonrpc":"2.0","error":{"code":1}}"#,&k).is_err());
+    }
+    #[test]fn retry_and_http_classification(){
+        let expected=[2,4,8,16,32,60,60];
+        for (i,seconds) in expected.into_iter().enumerate(){assert_eq!(retry_delay(i as u32+1).as_secs(),seconds);}
+        assert_eq!(retry_delay(u32::MAX).as_secs(),60);
+        assert_eq!(http_kind(reqwest::StatusCode::TOO_MANY_REQUESTS),"rate_limited");
+        assert_eq!(http_kind(reqwest::StatusCode::FORBIDDEN),"access_denied");
+        assert_eq!(http_kind(reqwest::StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS),"access_denied");
+        assert_eq!(http_kind(reqwest::StatusCode::BAD_GATEWAY),"server_error");
     }
     #[test]fn duplicate_and_delay(){
         let mut v:Value=serde_json::from_str(C).unwrap();

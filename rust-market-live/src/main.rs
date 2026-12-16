@@ -439,7 +439,9 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
     let started_mono_ns = mono_ns(start);
     let result: Result<serde_json::Value> = async {
         archive.record("run_begin",0,wall_ms()?,mono_ns(start),&json!({"venue":source,"market":market,"symbol":symbol,"requested_seconds":seconds}).to_string())?;
+        let mut options_failure_streak=0u32;
         while start.elapsed() < duration {
+            let chains_before=counts.option_chain;
             counts.sessions += 1;
             let id = counts.sessions;
             archive.record("session_begin",id,wall_ms()?,mono_ns(start),"")?;
@@ -476,7 +478,12 @@ async fn capture(path:&Path,seconds:u64,venue:String,start:Instant)->Result<serd
                     // Do not write a clean terminal marker after an archive failure.
                     if archive.failed.load(Ordering::Acquire) || err.to_string().starts_with("archive ") { return Err(err); }
                     archive.record("session_error",id,wall_ms()?,mono_ns(start),"interrupted")?;
-                    sleep(Duration::from_secs(2).min(duration.saturating_sub(start.elapsed()))).await;
+                    let delay=if options {
+                        if counts.option_chain>chains_before{options_failure_streak=0;}
+                        options_failure_streak=options_failure_streak.saturating_add(1);
+                        deribit::retry_delay(options_failure_streak)
+                    }else{Duration::from_secs(2)};
+                    sleep(delay.min(duration.saturating_sub(start.elapsed()))).await;
                 }
                 Err(_) => {
                     archive.record("session_end",id,wall_ms()?,mono_ns(start),"time limit")?;
