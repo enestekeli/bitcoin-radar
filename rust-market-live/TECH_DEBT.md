@@ -72,3 +72,21 @@ and limitations. Rustfmt advisory workflow measures existing debt
 and uploads the diff, explicitly does not enforce formatting yet.
 Full mechanical formatting and any other unidentified flakes
 remain open; no engine or research strategy code changed in Stage C.
+
+## Stage D — local Windows archive fixture failure
+
+User local run at 207f489: 515 tests, one failure in
+test_overflow_marks_prefix_failed; expected queue_overflow, got
+monotonic_order. The first accepted event uses origin + 1ms, while
+the second submit omitted its receipt stamp and used the actual
+monotonic clock. A fast test can execute before that synthetic
+timestamp. The recorder checks monotonic order before queue capacity,
+so the reported failure is consistent with the mixed-clock fixture.
+The overflow fixture now supplies a strictly increasing explicit stamp
+and retains its original queue-overflow and failed-prefix assertions.
+A separate backward-receipt test exercises the existing rejection
+path, committed prefix and replay state. Production logic unchanged.
+Receipt-clock CI now runs the entire archive test module five times
+in each of six OS/hash-seed combinations; each iteration must pass.
+This fixes the identified fixture, not every possible flaky test.
+Real market qualification and full formatting remain open.

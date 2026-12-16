@@ -40,10 +40,28 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(r["sessions"],2);self.assertEqual(r["accepted_trades"],3)
     def test_overflow_marks_prefix_failed(self):
         self.put("session_begin",{});self.a.queue_bytes=1
-        self.assertFalse(self.a.submit("event",{}));self.a.close()
-        self.assertEqual(self.a.report()["error"],"queue_overflow")
+        # Continue the synthetic receipt clock; mixing it with real monotonic_ns
+        # can reject the event before the queue-capacity check on fast hosts.
+        self.i+=1
+        self.assertFalse(self.a.submit("event",{},1000000+self.i,self.a.origin+self.i*1000000))
+        self.a.close()
+        report=self.a.report()
+        self.assertEqual(report["error"],"queue_overflow")
+        self.assertEqual((report["accepted"],report["committed"],report["pending_bytes"]),(1,1,0))
         r=replay(self.a.path);self.assertFalse(r["clean_end"]);self.assertEqual(r["capture_state"],"failed")
         self.assertEqual(r["records"],1)
+    def test_backward_receipt_marks_prefix_failed(self):
+        self.put("session_begin",{})
+        self.assertFalse(self.a.submit("event",{},1000002,self.a.origin+999999))
+        self.a.close()
+        report=self.a.report()
+        self.assertEqual(report["error"],"monotonic_order")
+        self.assertEqual((report["accepted"],report["committed"],report["pending_bytes"]),(1,1,0))
+        r=replay(self.a.path)
+        self.assertFalse(r["clean_end"])
+        self.assertEqual(r["capture_state"],"failed")
+        self.assertEqual(r["records"],1)
+
     def test_incomplete_and_invalid_order(self):
         self.put("session_begin",{});self.trade(1);self.a.close()
         self.assertFalse(replay(self.a.path)["clean_end"])

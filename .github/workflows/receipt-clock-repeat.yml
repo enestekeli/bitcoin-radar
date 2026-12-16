@@ -13,6 +13,8 @@ on:
       - 'bitcoin_radar/analysis/micro_patterns.py'
       - 'orderbook.py'
       - 'tests/test_micro_receipt_clock.py'
+      - 'tests/test_micro_archive.py'
+      - 'bitcoin_radar/storage/micro_archive.py'
       - '.github/workflows/receipt-clock-repeat.yml'
   pull_request:
     paths:
@@ -26,6 +28,8 @@ on:
       - 'bitcoin_radar/analysis/micro_patterns.py'
       - 'orderbook.py'
       - 'tests/test_micro_receipt_clock.py'
+      - 'tests/test_micro_archive.py'
+      - 'bitcoin_radar/storage/micro_archive.py'
       - '.github/workflows/receipt-clock-repeat.yml'
 permissions:
   contents: read
@@ -47,3 +51,5 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p test_micro_receipt_clock.py -v
       - run: python -m unittest discover -s tests -p test_micro_refill.py -v
+      - name: Repeat archive clock and queue regression (no retries)
+        run: python -c "import subprocess,sys; [subprocess.run([sys.executable,'-m','unittest','discover','-s','tests','-p','test_micro_archive.py','-v'],check=True) for _ in range(5)]"
