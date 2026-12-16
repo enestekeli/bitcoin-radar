@@ -3,7 +3,8 @@ use super::{Result,normalize::{self,Source},data_quality::Quality,telemetry::His
 use serde_json::{json,Value};
 use std::{fs::{File,OpenOptions},io::{BufWriter,Write},path::Path,sync::{Arc,mpsc,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}},thread,time::Instant};
 const QUEUE_BYTES:usize=16*1024*1024;
-const QUEUE_RECORDS:usize=64;
+// Absorb short record-count bursts while retaining the independent byte bound.
+const QUEUE_RECORDS:usize=4096;
 const OUTPUT_LIMIT:u64=2*1024*1024*1024;
 const LINE_LIMIT:usize=32*1024*1024;
 
@@ -11,12 +12,14 @@ struct Item{line:String,offered:Instant}
 pub(super) struct Stats{
     offered:AtomicU64,queued:AtomicU64,skipped:AtomicU64,processed:AtomicU64,
     pending:AtomicUsize,peak:AtomicUsize,disabled:AtomicBool,wait:Histogram,work:Histogram,e2e:Histogram,
+    first_failed_offer:AtomicU64,queue_failure:AtomicU64,
     last_book:AtomicU64,last_trade:AtomicU64,last_mark:AtomicU64,last_chain:AtomicU64,last_catalog:AtomicU64,
     rejects:AtomicU64,diagnostics:AtomicU64,source_errors:AtomicU64,interruptions:AtomicU64,
 }
 impl Stats{
     fn new()->Self{Self{offered:0.into(),queued:0.into(),skipped:0.into(),processed:0.into(),
         pending:0.into(),peak:0.into(),disabled:false.into(),wait:Histogram::new(),work:Histogram::new(),e2e:Histogram::new(),
+        first_failed_offer:0.into(),queue_failure:0.into(),
         last_book:0.into(),last_trade:0.into(),last_mark:0.into(),last_chain:0.into(),last_catalog:0.into(),
         rejects:0.into(),diagnostics:0.into(),source_errors:0.into(),interruptions:0.into()}}
     pub(super) fn report(&self)->Value{
@@ -24,6 +27,9 @@ impl Stats{
         json!({"offered":get(&self.offered),"queued":get(&self.queued),"skipped":get(&self.skipped),
             "processed":get(&self.processed),"remaining_bytes":self.pending.load(Ordering::Acquire),
             "peak_reserved_bytes":self.peak.load(Ordering::Acquire),"queue_disabled":self.disabled.load(Ordering::Acquire),
+            "queue_record_limit":QUEUE_RECORDS,"queue_byte_limit":QUEUE_BYTES,
+            "first_failed_offer":get(&self.first_failed_offer).checked_sub(1).map(|v|v+1),
+            "queue_failure":match get(&self.queue_failure){1=>Some("byte_limit"),2=>Some("record_limit"),3=>Some("receiver_disconnected"),_=>None},
             "queue_wait":self.wait.report(),"processing_and_buffer_write":self.work.report(),"receipt_to_normalized_buffered":self.e2e.report()})
     }
     pub(super) fn health(&self,now:u64)->Value{
@@ -41,17 +47,23 @@ impl Stats{
 pub(super) struct Sink{tx:mpsc::SyncSender<Item>,stats:Arc<Stats>}
 impl Sink{
     pub(super) fn offer(&self,line:String){
-        let s=&self.stats;s.offered.fetch_add(1,Ordering::Relaxed);
+        // The raw archive writer is the sole producer. This ordinal is one-based
+        // and describes offers, not exchange sequence numbers.
+        let s=&self.stats;let ordinal=s.offered.fetch_add(1,Ordering::Relaxed)+1;
         if s.disabled.load(Ordering::Acquire){s.skipped.fetch_add(1,Ordering::Relaxed);return;}
         let n=line.len();
-        if let Some(prev)=super::reserve_bytes(&s.pending,n,QUEUE_BYTES){
+        let reason=if let Some(prev)=super::reserve_bytes(&s.pending,n,QUEUE_BYTES){
             s.peak.fetch_max(prev+n,Ordering::Relaxed);
-            if self.tx.try_send(Item{line,offered:Instant::now()}).is_ok(){
-                s.queued.fetch_add(1,Ordering::Release);return;
-            }
-            s.pending.fetch_sub(n,Ordering::AcqRel);
-        }
+            let reason=match self.tx.try_send(Item{line,offered:Instant::now()}){
+                Ok(())=>{s.queued.fetch_add(1,Ordering::Release);return;},
+                Err(mpsc::TrySendError::Full(_))=>2,
+                Err(mpsc::TrySendError::Disconnected(_))=>3,
+            };
+            s.pending.fetch_sub(n,Ordering::AcqRel);reason
+        }else{1};
         // Never resume after a gap: subsequent output would look contiguous.
+        s.first_failed_offer.store(ordinal,Ordering::Release);
+        s.queue_failure.store(reason,Ordering::Release);
         s.disabled.store(true,Ordering::Release);s.skipped.fetch_add(1,Ordering::Relaxed);
     }
 }
@@ -198,6 +210,46 @@ mod tests{
         let s=Sink{tx,stats:stats.clone()};s.offer("a".into());s.offer("b".into());s.offer("c".into());
         assert_eq!(stats.queued.load(Ordering::Acquire),1);assert_eq!(stats.skipped.load(Ordering::Acquire),2);
         assert!(stats.disabled.load(Ordering::Acquire));assert_eq!(stats.pending.load(Ordering::Acquire),1);
+        assert_eq!(stats.report()["queue_failure"],"record_limit");
+        assert_eq!(stats.report()["first_failed_offer"],2);
+    }
+    #[test]fn bounded_burst_and_first_failure_sticky(){
+        let(tx,rx)=mpsc::sync_channel(QUEUE_RECORDS);let stats=Arc::new(Stats::new());
+        let s=Sink{tx,stats:stats.clone()};
+        for _ in 0..QUEUE_RECORDS{s.offer("x".into());}
+        assert!(!stats.disabled.load(Ordering::Acquire));
+        s.offer("overflow".into());
+        let item=rx.try_recv().unwrap();stats.pending.fetch_sub(item.line.len(),Ordering::AcqRel);
+        s.offer("must not resume".into());
+        let r=stats.report();
+        assert_eq!(r["queued"],QUEUE_RECORDS as u64);
+        assert_eq!(r["skipped"],2);assert_eq!(r["first_failed_offer"],QUEUE_RECORDS as u64+1);
+        assert_eq!(r["queue_failure"],"record_limit");
+    }
+    #[test]fn queue_byte_bound_and_disconnection_are_distinct(){
+        let(tx,rx)=mpsc::sync_channel(QUEUE_RECORDS);let stats=Arc::new(Stats::new());
+        let s=Sink{tx,stats:stats.clone()};
+        s.offer("x".repeat(QUEUE_BYTES));s.offer("y".into());
+        let r=stats.report();assert_eq!(r["queue_failure"],"byte_limit");
+        assert_eq!(r["remaining_bytes"],QUEUE_BYTES as u64);assert_eq!(r["first_failed_offer"],2);
+        drop(rx);
+        let(tx,rx)=mpsc::sync_channel(QUEUE_RECORDS);drop(rx);
+        let stats=Arc::new(Stats::new());let s=Sink{tx,stats:stats.clone()};
+        s.offer("x".into());let r=stats.report();
+        assert_eq!(r["queue_failure"],"receiver_disconnected");assert_eq!(r["remaining_bytes"],0);
+        assert_eq!(r["first_failed_offer"],1);assert_eq!(r["queued"],0);
+    }
+    #[test]fn overflowed_valid_prefix_has_no_terminal(){
+        let d=temp();let file=OpenOptions::new().create_new(true).write(true).open(d.join("partial.jsonl")).unwrap();
+        let(tx,rx)=mpsc::sync_channel(1);let stats=Arc::new(Stats::new());
+        let s=Sink{tx,stats:stats.clone()};
+        for l in fixture(false){s.offer(l);}drop(s);
+        let r=worker(file,rx,stats,"partial.jsonl".into(),None);
+        assert_eq!(r["complete"],false);assert_eq!(r["ok"],false);
+        assert_eq!(r["accounting"]["processed"],1);assert_eq!(r["accounting"]["skipped"],4);
+        assert_eq!(r["accounting"]["remaining_bytes"],0);
+        assert!(!std::fs::read_to_string(d.join("partial.jsonl")).unwrap().contains("normalization_end"));
+        std::fs::remove_dir_all(d).unwrap();
     }
     #[test]fn partial_capture_has_no_normalization_end(){
         let d=temp();let(s,j,_)=start(&d.join("raw.jsonl")).unwrap();

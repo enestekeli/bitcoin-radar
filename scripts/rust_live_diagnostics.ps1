@@ -28,8 +28,28 @@ $interrupted=$false
 $prevCpu=$null
 $prevTime=$null
 $exitCode=$null
+$outFile=$null
+$errFile=$null
+$outCopy=$null
+$errCopy=$null
+$logError=$null
 try {
-    $p=Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $dir -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    # Own the actual Process handle instead of resolving a PID after exit.
+    # Drain both redirected byte streams concurrently to avoid pipe deadlocks.
+    $outFile=[System.IO.File]::Open($stdout,[System.IO.FileMode]::CreateNew)
+    $errFile=[System.IO.File]::Open($stderr,[System.IO.FileMode]::CreateNew)
+    $psi=New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName=$exe
+    # All argv tokens are fixed literals, validated source names or integers.
+    $psi.Arguments=$argv -join ' '
+    $psi.WorkingDirectory=$dir
+    $psi.UseShellExecute=$false
+    $psi.CreateNoWindow=$true
+    $psi.RedirectStandardOutput=$true
+    $psi.RedirectStandardError=$true
+    $p=[System.Diagnostics.Process]::Start($psi)
+    $outCopy=$p.StandardOutput.BaseStream.CopyToAsync($outFile)
+    $errCopy=$p.StandardError.BaseStream.CopyToAsync($errFile)
     while (-not $p.HasExited) {
         try {
             $p.Refresh()
@@ -59,8 +79,23 @@ try {
         $interrupted=$true
         # Explicitly stop only the process started by this script.
         # Such a capture is incomplete and must be recovered as a prefix.
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        try { $p.Kill() } catch { if (-not $p.HasExited) { throw } }
         [void]$p.WaitForExit(5000)
+    }
+    # Collect the actual child status and finish both log streams before publishing.
+    try {
+        if ($null -ne $p -and $p.HasExited) { $exitCode=$p.ExitCode }
+        foreach ($copy in @($outCopy,$errCopy)) {
+            if ($null -ne $copy) {
+                if (-not $copy.Wait(10000)) { throw 'Redirected log drain timed out.' }
+                $copy.GetAwaiter().GetResult()
+            }
+        }
+    } catch { $logError=$_.Exception.Message }
+    finally {
+        if ($null -ne $p) { $p.Dispose() }
+        if ($null -ne $outFile) { $outFile.Dispose() }
+        if ($null -ne $errFile) { $errFile.Dispose() }
     }
     $timer.Stop()
     if ($samples.Count -gt 0) {
@@ -69,7 +104,7 @@ try {
     $cpuValues=@($samples | Where-Object {$null -ne $_.cpu_percent_host_capacity} | ForEach-Object {$_.cpu_percent_host_capacity})
     $summary=[ordered]@{
         version=1; mode=if($Synthetic){'synthetic_disk'}else{'live'}
-        process_exit_code=$exitCode; interrupted=$interrupted
+        process_exit_code=$exitCode; interrupted=$interrupted; log_error=$logError
         elapsed_seconds=$timer.Elapsed.TotalSeconds; logical_processors=$logical; sample_count=$samples.Count
         sampled_peak_working_set_bytes=if($samples.Count){($samples | Measure-Object working_set_bytes -Maximum).Maximum}else{$null}
         sampled_peak_private_bytes=if($samples.Count){($samples | Measure-Object private_bytes -Maximum).Maximum}else{$null}
@@ -82,5 +117,5 @@ try {
     $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'host-summary.json') -Encoding UTF8
     Write-Host "Diagnostics: $dir"
 }
-if ($null -eq $exitCode) { exit 1 }
+if ($null -eq $exitCode -or $null -ne $logError -or $interrupted) { exit 1 }
 exit $exitCode

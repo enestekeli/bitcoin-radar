@@ -5,6 +5,7 @@ on:
       - 'rust-market-live/**'
       - 'rust-market-core/**'
       - 'scripts/rust_capture_audit.py'
+      - 'scripts/rust_live_diagnostics.ps1'
       - 'scripts/verify_normalization.py'
       - 'tests/test_verify_normalization.py'
       - 'tests/test_rust_capture_audit.py'
@@ -14,6 +15,7 @@ on:
       - 'rust-market-live/**'
       - 'rust-market-core/**'
       - 'scripts/rust_capture_audit.py'
+      - 'scripts/rust_live_diagnostics.ps1'
       - 'scripts/verify_normalization.py'
       - 'tests/test_verify_normalization.py'
       - 'tests/test_rust_capture_audit.py'
@@ -44,8 +46,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & ./scripts/rust_live_diagnostics.ps1 -Synthetic -Events 200 -OutputRoot ./diagnostics-ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($shell in @('powershell.exe','pwsh.exe')) {
+            $root = "./diagnostics-ci/$shell"
+            & $shell -NoProfile -ExecutionPolicy Bypass -File ./scripts/rust_live_diagnostics.ps1 -Synthetic -Events 200 -OutputRoot "$root/success"
+            if ($LASTEXITCODE -ne 0) { throw "Synthetic harness failed in $shell" }
+            $summary = Get-ChildItem "$root/success" -Recurse -Filter host-summary.json | Get-Content -Raw | ConvertFrom-Json
+            if ($null -eq $summary.process_exit_code -or $summary.process_exit_code -ne 0 -or $null -ne $summary.log_error) { throw 'Missing successful child status' }
+            & $shell -NoProfile -ExecutionPolicy Bypass -File ./scripts/rust_live_diagnostics.ps1 -Seconds 10 -Sources invalid-source -OutputRoot "$root/failure"
+            $code = $LASTEXITCODE
+            $summary = Get-ChildItem "$root/failure" -Recurse -Filter host-summary.json | Get-Content -Raw | ConvertFrom-Json
+            if ($code -eq 0 -or $null -eq $summary.process_exit_code -or $summary.process_exit_code -ne $code -or $null -ne $summary.log_error) { throw 'Missing failing child status' }
+          }
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Windows'
         with:
