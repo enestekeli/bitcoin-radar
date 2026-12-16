@@ -210,3 +210,24 @@ manifests/digests published in a new directory; exit 0 descriptive evidence,
 exchange-time/clock uncertainty, dependent bootstrap inference,
 multiple-testing control, independent parity and combined OFI/TFI
 dataset remain open.
+
+## P3.3b / P3.5a — cross-venue receipt grid and indicative basis
+
+    python scripts/market_cross_study.py CAPTURE_DIRECTORY NEW_STUDY
+
+Verified same supervisor run, historical complete raw/normalized hashes,
+common clock bracket, clean source sessions. Exclude failed/missing feeds
+with reasons. Three disjoint groups: USDT spot (Binance/OKX/Bybit), USDT
+perpetual (same venues), USD spot (Coinbase/Kraken). Binance uses fresh
+L1 replay; others visible BBO, not reconstructed full books. 1s grid,
+strictly earlier receipts, maximum 500ms observation age; non-Binance
+source quote timestamp sanity -100..2000ms (Coinbase time is last trade).
+Seven fixed lag correlations per pair, no significance/best lag claim.
+Same-venue spot/perp relative mid basis and mark/index premium separate.
+Partial derivative fields have independent receipt ages (5s mark/index,
+60s funding/schedule); missing fields never refresh prior observations.
+Funding is observed fraction and optional future settlement timestamp,
+never settled payment; no period inferred. No FX, rate annualization,
+borrow/margin or execution assumptions. Hyperliquid/Deribit not compared.
+Output manifests pin raw, normalized, grid and generated Binance replay.
+Real coverage and independent exchange-time validation remain open.
