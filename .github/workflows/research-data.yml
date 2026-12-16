@@ -8,6 +8,8 @@ on:
       - 'scripts/market_book_replay.py'
       - 'scripts/market_book_features.py'
       - 'scripts/market_trade_features.py'
+      - 'scripts/market_lead_lag.py'
+      - 'tests/test_market_lead_lag.py'
       - 'tests/test_market_trade_features.py'
       - 'tests/test_market_book_features.py'
       - 'scripts/binance_book_parity.py'
@@ -27,6 +29,8 @@ on:
       - 'scripts/market_book_replay.py'
       - 'scripts/market_book_features.py'
       - 'scripts/market_trade_features.py'
+      - 'scripts/market_lead_lag.py'
+      - 'tests/test_market_lead_lag.py'
       - 'tests/test_market_trade_features.py'
       - 'tests/test_market_book_features.py'
       - 'scripts/binance_book_parity.py'
@@ -61,3 +65,4 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_book_replay.py -v
       - run: python -m unittest discover -s tests -p test_market_book_features.py -v
       - run: python -m unittest discover -s tests -p test_market_trade_features.py -v
+      - run: python -m unittest discover -s tests -p test_market_lead_lag.py -v

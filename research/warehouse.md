@@ -183,3 +183,30 @@ output directory, manifest last, max 100k window events, 1M output rows,
 2GiB output. Exit 0 means development extraction allowed, 2 blocked,
 1 invalid input/output. Actual cross-feature dataset assembly and
 statistical study remain separate.
+
+## P3.3a — same-run spot/perpetual receipt-time lead-lag
+
+    python scripts/market_lead_lag.py CAPTURE_DIRECTORY NEW_STUDY_DIRECTORY
+
+Requires both Binance modes in the same stopped supervisor run, successful
+historical live pipelines and pinned raw/normalization lineage, no session
+interruptions, malformed payload, clock backstep or mapping rejection.
+Checks every raw receipt against common wall/monotonic origin (250ms
+tolerance, not external clock qualification). Rebuilds fresh L1 book
+states, requires replay checks. Samples strictly before fixed 1s grid
+boundaries, 500ms maximum age since actual applied depth receipt. Missing,
+closed, uncovered or invalid states remain null. Adjacent joint-valid
+samples within the same sessions yield simple mid returns, signed integer
+scale 1e12 (truncate toward zero). Fixed lags -5/-2/-1/0/+1/+2/+5 seconds;
+positive lag is spot at t paired with perpetual at t+lag. No pairing across
+any missing joint return between endpoints. Pearson correlation with exact
+integer moments, float final coefficient, minimum 60 pairs and nonzero
+variance. Report all lags; no best-lag selection, p-values or significance
+claim. No FX assumption (both USDT), but spot and perpetual are different
+instruments; not yet cross-exchange support. No inference of causation or
+execution advantage from receipt-time ordering. Grid and fresh replay
+manifests/digests published in a new directory; exit 0 descriptive evidence,
+2 insufficient, 1 blocked input/output. Actual real-data coverage,
+exchange-time/clock uncertainty, dependent bootstrap inference,
+multiple-testing control, independent parity and combined OFI/TFI
+dataset remain open.
