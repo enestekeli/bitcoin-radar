@@ -26,3 +26,29 @@ service, statistical correction or strategy promotion. Cross-section,
 selector, futures, microstructure and prospective registry integration
 remain open. Existing live diagnostics can fail with provider access
 restrictions; this is not waived by successful offline CI.
+
+## Extension: cross-section, selector and futures direction
+
+The original shared-dataset journal format remains readable. New
+per-trial mode records each symbol start before loading its own data
+and a separate dataset digest before replay; a load failure is counted
+as a failed attempted symbol without fabricating rows. Incomplete
+baskets retain their partial report digest and failed terminal status.
+Selector and futures each register one fixed joint study execution,
+not one independent trial for every reported arm or markout. Their
+named input streams record counts and individual row hashes, combined
+by canonical hash, so swapping series cannot preserve identity.
+Selector with missing decisions or no valid points is failed, not
+completed. Full reports remain separate from compact journal metrics.
+Journal write failure poisons the writer; no further append attempted.
+
+Three expensive development workflows (cross-section, selector,
+perp) retain manual dispatch, remove the prior self-file push trigger
+to avoid re-running market experiments just to update artifact
+handling, and now verify/upload journals on execution. Baseline and
+cost-stress retain their existing code-path triggers. Offline tests
+exercise the new integration using synthetic/mocked inputs, not
+market evidence. Microstructure and prospective registry integrations,
+external head anchoring, historical trial inventory and independent
+reproduction remain open. Existing v1 readers do not understand the
+new per-trial event extension; use the updated verifier.

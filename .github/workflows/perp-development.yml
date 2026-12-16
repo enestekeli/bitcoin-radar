@@ -1,9 +1,6 @@
 name: Perp direction development
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/perp-development.yml'
 permissions:
   contents: read
 jobs:
@@ -17,10 +14,27 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python perp_research.py
+      - name: Verify completed research journal
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bitcoin_radar.research.registry import verify
+          root=Path("perp_research_data")
+          reports=list(root.glob("perp-direction-*.json"))
+          assert len(reports)==1, reports
+          report=reports[0]
+          journal=root/"registry"/(report.stem.removeprefix("perp-direction-")+".jsonl")
+          result=verify(journal,report)
+          assert result["status"]=="completed", result
+          print(result)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: perp-direction-development
-          path: perp_research_data/perp-direction-*.json
+          path: |
+            perp_research_data/perp-direction-*.json
+            perp_research_data/registry/*.jsonl
           if-no-files-found: ignore
           retention-days: 30

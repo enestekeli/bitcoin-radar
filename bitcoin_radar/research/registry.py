@@ -64,6 +64,9 @@ class State:
         self.ended=False
         self.expected=None
         self.dataset=False
+        self.dataset_mode="shared"
+        self.trial_datasets=set()
+        self.success=False
         self.trials={}
         self.result=None
 
@@ -73,17 +76,25 @@ class State:
             require(not self.started and type(p.get("expected_trials")) is int and 1<=p["expected_trials"]<=100000,"invalid run start")
             require(p.get("scope")=="development_only" and p.get("holdout_read") is False,"unsupported scope")
             require(is_hash(p.get("protocol_sha256")) and is_hash(p.get("code",{}).get("package_sha256")),"missing identities")
+            self.dataset_mode=p.get("dataset_mode","shared")
+            require(self.dataset_mode in ("shared","per_trial"),"unknown dataset mode")
             self.started=True
             self.expected=p["expected_trials"]
             return
         require(self.started,"missing run start")
         if kind=="dataset":
-            require(not self.dataset and not self.trials and is_hash(p.get("manifest_sha256")) and is_hash(p.get("rows_sha256")),"invalid dataset")
+            require(self.dataset_mode=="shared" and not self.dataset and not self.trials,"invalid dataset order")
+            self.check_dataset(p)
             require(type(p.get("row_count")) is int and p["row_count"]>0,"empty dataset")
             self.dataset=True
+        elif kind=="trial_dataset":
+            key=p.get("trial_id")
+            require(self.dataset_mode=="per_trial" and is_hash(key) and self.trials.get(key)=="started" and key not in self.trial_datasets,"invalid trial dataset order")
+            self.check_dataset(p)
+            self.trial_datasets.add(key)
         elif kind=="trial_started":
             key=p.get("trial_id")
-            require(self.dataset and is_hash(key) and key not in self.trials and len(self.trials)<self.expected,"invalid trial start")
+            require((self.dataset or self.dataset_mode=="per_trial") and is_hash(key) and key not in self.trials and len(self.trials)<self.expected,"invalid trial start")
             require(type(p.get("parameters")) is dict and key==digest(p["parameters"]),"trial parameter identity")
             self.trials[key]="started"
         elif kind in ("trial_completed","trial_failed"):
@@ -91,21 +102,45 @@ class State:
             require(is_hash(key) and self.trials.get(key)=="started","invalid trial transition")
             require((kind=="trial_completed" and type(p.get("metrics")) is dict) or
                     (kind=="trial_failed" and type(p.get("error_type")) is str),"invalid outcome")
+            if kind=="trial_completed":
+                require(self.dataset or key in self.trial_datasets,"completed trial has no dataset")
             self.trials[key]="completed" if kind=="trial_completed" else "failed"
         elif kind=="run_completed":
-            require(self.dataset and len(self.trials)==self.expected and all(x=="completed" for x in self.trials.values()),"incomplete trial grid")
+            require((self.dataset or self.dataset_mode=="per_trial") and len(self.trials)==self.expected and all(x=="completed" for x in self.trials.values()),"incomplete trial grid")
             require(is_hash(p.get("report_sha256")) and type(p.get("report_name")) is str,"missing report identity")
             self.ended=True
             self.result=p
+            self.success=True
         elif kind=="run_failed":
             require(type(p.get("error_type")) is str,"invalid failure")
+            if "report_sha256" in p or "report_name" in p:
+                require(is_hash(p.get("report_sha256")) and type(p.get("report_name")) is str,"invalid failed report identity")
+                self.result=p
             self.ended=True
         else:
             raise ValueError("unknown event")
 
+    @staticmethod
+    def check_dataset(p):
+        require(is_hash(p.get("manifest_sha256")) and is_hash(p.get("rows_sha256")),"invalid dataset hashes")
+        require(type(p.get("row_count")) is int and p["row_count"]>0,"empty dataset")
+        if "streams" in p:
+            streams=p["streams"]
+            require(type(streams) is dict and 1<=len(streams)<=64,"invalid streams")
+            for name,v in streams.items():
+                require(type(name) is str and name and type(v) is dict and set(v)=={"row_count","sha256"},"invalid stream")
+                require(type(v["row_count"]) is int and v["row_count"]>0 and is_hash(v["sha256"]),"invalid stream identity")
+            require(sum(v["row_count"] for v in streams.values())==p["row_count"] and digest(streams)==p["rows_sha256"],"stream identity mismatch")
+
+
+def stream_identity(manifest,streams):
+    entries={name:dict(row_count=len(rows),sha256=rows_digest(rows)) for name,rows in streams.items()}
+    return dict(manifest_sha256=digest(manifest),rows_sha256=digest(entries),
+                row_count=sum(x["row_count"] for x in entries.values()),streams=entries)
+
 
 class Journal:
-    def __init__(self,root,experiment,protocol_sha256,expected_trials,run_id=None):
+    def __init__(self,root,experiment,protocol_sha256,expected_trials,run_id=None,*,dataset_mode="shared"):
         self.run_id=run_id or uuid.uuid4().hex
         require(type(self.run_id) is str and re.fullmatch("[0-9a-f]{32}",self.run_id),"invalid run id")
         path=Path(root)/"registry"
@@ -115,25 +150,31 @@ class Journal:
         self.previous=ZERO
         self.bytes=0
         self.state=State()
+        self.poisoned=False
         self.stream=self.path.open("xb")
         try:
             self.append("run_started",dict(experiment=experiment,protocol_sha256=protocol_sha256,
-                expected_trials=expected_trials,code=code_identity(),scope="development_only",holdout_read=False,
+                expected_trials=expected_trials,dataset_mode=dataset_mode,code=code_identity(),scope="development_only",holdout_read=False,
                 historical_trial_count="unknown",promotion_authorized=False))
         except BaseException:
             self.stream.close()
             raise
 
     def append(self,kind,payload):
+        require(not self.poisoned,"journal write failed")
         body=dict(version=VERSION,run_id=self.run_id,seq=self.seq,previous_sha256=self.previous,
                   wall_ns=time.time_ns(),kind=kind,payload=payload)
         checksum=digest(body)
         line=canonical(dict(body,sha256=checksum))+b"\n"
         require(len(line)<=MAX_LINE and self.bytes+len(line)<=MAX_FILE,"journal cap")
         self.state.apply(kind,payload)
-        self.stream.write(line)
-        self.stream.flush()
-        os.fsync(self.stream.fileno())
+        try:
+            self.stream.write(line)
+            self.stream.flush()
+            os.fsync(self.stream.fileno())
+        except BaseException:
+            self.poisoned=True
+            raise
         self.previous=checksum
         self.seq+=1
         self.bytes+=len(line)
@@ -142,8 +183,15 @@ class Journal:
         self.append("dataset",dict(manifest_sha256=digest(manifest),rows_sha256=rows_digest(rows),
                                   row_count=len(rows)))
 
+    def dataset_streams(self,manifest,streams,trial_id=None):
+        payload=stream_identity(manifest,streams)
+        if trial_id is not None:
+            self.append("trial_dataset",dict(payload,trial_id=trial_id))
+        else:
+            self.append("dataset",payload)
+
     def trial(self,labels,config):
-        params=dict(labels=labels,config=asdict(config))
+        params=dict(labels=labels,config=config if type(config) is dict else asdict(config))
         key=digest(params)
         self.append("trial_started",dict(trial_id=key,parameters=params))
         return key
@@ -158,12 +206,16 @@ class Journal:
         p=Path(report_path)
         self.append("run_completed",dict(report_name=p.name,report_sha256=file_digest(p)))
 
+    def finish_failed(self,report_path,error_type):
+        p=Path(report_path)
+        self.append("run_failed",dict(error_type=error_type,report_name=p.name,report_sha256=file_digest(p)))
+
     def __enter__(self):
         return self
 
     def __exit__(self,typ,exc,tb):
         try:
-            if not self.state.ended:
+            if not self.state.ended and not self.poisoned:
                 self.append("run_failed",dict(error_type=typ.__name__ if typ else "MissingTerminal"))
                 if typ is None:
                     raise ValueError("journal closed without completed report")
@@ -212,7 +264,7 @@ def verify(path,report=None):
         checked=True
     counts={k:sum(x==k for x in state.trials.values()) for k in ("started","completed","failed")}
     return dict(version=VERSION,run_id=run_id,events=seq,head_sha256=previous,expected_trials=state.expected,
-                trial_counts=counts,status="completed" if state.result else "failed" if state.ended else "incomplete",
+                trial_counts=counts,status="completed" if state.success else "failed" if state.ended else "incomplete",
                 report_verified=checked,historical_trial_count="unknown",promotion_authorized=False,
                 scope="journal integrity and transitions only; not authenticated, complete lifetime inventory or independent result verification")
 

@@ -1,9 +1,6 @@
 name: Selector development pilot
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/selector-development.yml'
 permissions:
   contents: read
 jobs:
@@ -17,10 +14,27 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python selector_research.py
+      - name: Verify completed research journal
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bitcoin_radar.research.registry import verify
+          root=Path("selector_data")
+          reports=list(root.glob("selector-*.json"))
+          assert len(reports)==1, reports
+          report=reports[0]
+          journal=root/"registry"/(report.stem.removeprefix("selector-")+".jsonl")
+          result=verify(journal,report)
+          assert result["status"]=="completed", result
+          print(result)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: selector-development
-          path: selector_data/selector-*.json
+          path: |
+            selector_data/selector-*.json
+            selector_data/registry/*.jsonl
           if-no-files-found: ignore
           retention-days: 30

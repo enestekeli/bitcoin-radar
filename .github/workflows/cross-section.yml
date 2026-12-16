@@ -1,9 +1,6 @@
 name: Cross-sectional development
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/cross-section.yml'
 permissions:
   contents: read
 jobs:
@@ -17,12 +14,28 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python cross_section.py # exact source anomaly recovery; same fixed basket
+      - name: Verify completed research journal
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bitcoin_radar.research.registry import verify
+          root=Path("cross_section_data")
+          reports=list(root.glob("cross-section-*.json"))
+          assert len(reports)==1, reports
+          report=reports[0]
+          journal=root/"registry"/(report.stem.removeprefix("cross-section-")+".jsonl")
+          result=verify(journal,report)
+          assert result["status"]=="completed", result
+          print(result)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cross-section-development
           path: |
             cross_section_data/cross-section-*.json
+            cross_section_data/registry/*.jsonl
             cross_section_data/cross-section-trials.jsonl
           if-no-files-found: ignore
           retention-days: 30

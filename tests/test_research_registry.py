@@ -75,6 +75,53 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(verify(j.path)["trial_counts"]["completed"],0)
         self.assertEqual(verify(j.path)["status"],"failed")
 
+    def test_per_trial_data_and_failed_report(self):
+        with Journal(self.root,"basket","a"*64,2,dataset_mode="per_trial") as j:
+            a=j.trial({"symbol":"A"},Config())
+            with self.assertRaises(ValueError):
+                j.complete(a,{})
+            j.dataset_streams([],{"4h":[{"t":1}]},trial_id=a)
+            j.complete(a,{})
+            b=j.trial({"symbol":"B"},Config())
+            j.fail_trial(b,ValueError())
+            p=self.root/"partial.json"
+            p.write_text("{}")
+            j.finish_failed(p,"IncompleteBasket")
+        result=verify(j.path,p)
+        self.assertEqual(result["status"],"failed")
+        self.assertTrue(result["report_verified"])
+        self.assertEqual(result["trial_counts"],dict(started=0,completed=1,failed=1))
+
+    def test_stream_identity(self):
+        from bitcoin_radar.research.registry import stream_identity
+        a=stream_identity([],{"hour":[{"t":1}],"minute":[{"t":2}]})
+        b=stream_identity([],{"minute":[{"t":2}],"hour":[{"t":1}]})
+        c=stream_identity([],{"hour":[{"t":2}],"minute":[{"t":1}]})
+        self.assertEqual(a,b)
+        self.assertNotEqual(a["rows_sha256"],c["rows_sha256"])
+        with self.assertRaises(ValueError):
+            with self.new() as j:
+                j.dataset_streams([],{"hour":[]})
+
+    def test_selector_and_perp_registration(self):
+        from unittest.mock import patch
+        from bitcoin_radar.research import selector_research,perp_research
+        def loader(*args):
+            return [{"t":1}],{}
+        for module,pattern,result in (
+            (selector_research,"selector-*.json",dict(failures={},valid_points=1)),
+            (perp_research,"perp-direction-*.json",dict(groups=[],trades=[],signals={},overlapping_signals_skipped=0)),
+        ):
+            root=self.root/module.__name__.split(".")[-1]
+            with patch.object(module,"evaluate",return_value=result),patch.object(module,"aggregate",side_effect=lambda rows,*args:rows):
+                if module is selector_research:
+                    module.run(root,loader,loader)
+                else:
+                    module.run(root,loader)
+            report=next(root.glob(pattern))
+            journal=next((root/"registry").glob("*.jsonl"))
+            self.assertEqual(verify(journal,report)["status"],"completed")
+
     def test_run_id_create_only(self):
         j=self.new()
         j.stream.close()

@@ -3,6 +3,7 @@ import argparse,csv,hashlib,io,json,math,zipfile,uuid
 from datetime import date
 from pathlib import Path
 from bitcoin_radar.research.protocol_resources import read_protocol, data_root
+from bitcoin_radar.research.registry import Journal
 from statistics import mean
 from bitcoin_radar.orchestration.engine import ema,parse_klines
 from bitcoin_radar.research.quant_archive import ms,months,next_month,read,checksum,digest
@@ -127,14 +128,27 @@ def evaluate(hourly,marks,funding):
         scope="Nonoverlapping 12h normalized linear-perp directional markouts, 4h closed trend rule and symmetric short. Actual archive funding rates, scheduled hour mark-open proxy; entry after scheduled funding boundary assumed. Fees/slippage assumed. No margin, leverage, liquidation, stop/target, portfolio PnL, live gates or strategy promotion.")
 
 def run(root,loader=load_month):
-    p,sha=protocol();root=Path(root);data={k:[] for k in TYPES};manifest=[]
+    p,sha=protocol();root=Path(root)
+    with Journal(root,p["protocol"],sha,1) as journal:
+        return _run(root,loader,p,sha,journal)
+
+def _run(root,loader,p,sha,journal):
+    data={k:[] for k in TYPES};manifest=[]
     for k in TYPES:
         for d in months(WARM if k=="klines" else START,END):
             rows,m=loader(k,d,root/"archives");data[k].extend(rows);manifest.append(m)
-    report=dict(protocol=p,protocol_sha256=sha,archive_manifest=manifest,holdout_read=False,
-        **evaluate(data["klines"],data["markPriceKlines"],data["fundingRate"]))
-    path=root/("perp-direction-"+uuid.uuid4().hex+".json")
+    journal.dataset_streams(manifest,data)
+    key=journal.trial(dict(study="fixed_directional_markouts"),p)
+    try:
+        result=evaluate(data["klines"],data["markPriceKlines"],data["fundingRate"])
+    except Exception as e:
+        journal.fail_trial(key,e)
+        raise
+    report=dict(protocol=p,protocol_sha256=sha,archive_manifest=manifest,holdout_read=False,**result)
+    path=root/("perp-direction-"+journal.run_id+".json")
     with path.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
+    journal.complete(key,{k:v for k,v in result.items() if k!="trades"})
+    journal.finish(path)
     print(json.dumps(dict(groups=report["groups"],signals=report["signals"],overlapping_signals_skipped=report["overlapping_signals_skipped"]),allow_nan=False),flush=True)
     print("Report:",path,flush=True)
     return report

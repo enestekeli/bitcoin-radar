@@ -9,6 +9,7 @@ from statistics import mean,pstdev
 from bitcoin_radar.simulation.backtest import Config,replay
 from bitcoin_radar.research.quant_archive import ms,months,fetch_month,aggregate_4h,OUTAGE_MISSING
 from bitcoin_radar.research.quant_lab import trial_log
+from bitcoin_radar.research.registry import Journal
 
 ROOT=Path(__file__).resolve().parents[2]
 SYMBOLS=["BTCUSDT","ETHUSDT","BNBUSDT","XRPUSDT","ADAUSDT","SOLUSDT","DOGEUSDT","LTCUSDT","LINKUSDT","DOTUSDT"]
@@ -95,14 +96,21 @@ def load_symbol(symbol,root,loader):
 
 def run(root,loader=fetch_month):
     p,sha=protocol();root=Path(root);root.mkdir(parents=True,exist_ok=True)
-    rid=uuid.uuid4().hex;ledger=root/"cross-section-trials.jsonl"
+    with Journal(root,p["protocol"],sha,len(SYMBOLS),dataset_mode="per_trial") as journal:
+        return _run(root,loader,p,sha,journal)
+
+def _run(root,loader,p,sha,journal):
+    rid=journal.run_id;ledger=root/"cross-section-trials.jsonl"
     results=[];failures=[];trades=[];series={}
     for symbol in SYMBOLS:
         trial=dict(run_id=rid,protocol_hash=sha,symbol=symbol,event="started",epoch=time.time())
+        config=Config(strategy="adaptive",**CONFIG)
+        key=journal.trial(dict(symbol=symbol,interval="4h"),config)
         trial_log(ledger,trial)
         try:
             rows,begin,manifest=load_symbol(symbol,root/"archives",loader)
-            r=replay(rows,"4h",Config(strategy="adaptive",**CONFIG),start=begin,allow_outage=True)
+            journal.dataset_streams(dict(archives=manifest,begin=begin),{"4h":rows},trial_id=key)
+            r=replay(rows,"4h",config,start=begin,allow_outage=True)
             ts=[]
             for t in r["trades"]:
                 risk=t["modeled_stop_risk"]
@@ -113,8 +121,12 @@ def run(root,loader=fetch_month):
             m=r["metrics"];result=dict(symbol=symbol,metrics=m,static_10pct_return=m["buy_hold_return_pct"]*.1,
                 archive_manifest=manifest,trades=ts)
             trial_log(ledger,dict(trial,event="completed",metrics=m))
+            journal.complete(key,m)
             results.append(result);trades.extend(ts);series[symbol]=daily
         except Exception as e:
+            if journal.poisoned:raise
+            if journal.state.trials.get(key)!="started":raise
+            journal.fail_trial(key,e)
             failure=dict(symbol=symbol,error=type(e).__name__,detail=str(e)[:300])
             failures.append(failure);trial_log(ledger,dict(trial,event="failed",failure=failure))
         print(json.dumps(dict(symbol=symbol,status="failed" if failures and failures[-1]["symbol"]==symbol else "completed")),flush=True)
@@ -125,6 +137,8 @@ def run(root,loader=fetch_month):
         scope="Fixed convenience basket, no historical liquidity screen; survivorship and prior selection bias. Separate long/flat spot sleeves, not shared capital. No live gates, historical spread, short/maker fills, parameter selection or trading approval.")
     path=root/("cross-section-"+rid+".json")
     with path.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
+    if complete:journal.finish(path)
+    else:journal.finish_failed(path,"IncompleteBasket")
     print("Report:",path,flush=True)
     return report
 

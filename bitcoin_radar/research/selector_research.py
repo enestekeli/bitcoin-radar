@@ -4,6 +4,7 @@ from collections import Counter,defaultdict
 from datetime import date
 from pathlib import Path
 from bitcoin_radar.research.protocol_resources import read_protocol, data_root
+from bitcoin_radar.research.registry import Journal
 from bitcoin_radar.orchestration.engine import MODES,PREFERRED,INTERVALS,analyze,frame_rank,parse_klines
 from bitcoin_radar.research.quant_archive import ms,months,next_month,read,checksum,digest,fetch_month
 
@@ -115,7 +116,12 @@ def evaluate(series,start,end):
         scope="Same 5-minute decision grid, all eight exact closed contexts; first candidate per interval/candle in each arm, 60-minute next-open to close markout. Arms have different conditional cohorts; no causal selector advantage, portfolio PnL, gate replay or independent trials.")
 
 def run(root,minute_loader=minute_month,hour_loader=fetch_month):
-    p,sha=protocol();root=Path(root);manifest=[];minute=[];hour=[]
+    p,sha=protocol();root=Path(root)
+    with Journal(root,p["protocol"],sha,1) as journal:
+        return _run(root,minute_loader,hour_loader,p,sha,journal)
+
+def _run(root,minute_loader,hour_loader,p,sha,journal):
+    manifest=[];minute=[];hour=[]
     for d in months(WARM_M,END):
         r,m=minute_loader(d,root/"minute");minute.extend(r);manifest.append(m)
     for d in months(WARM_H,END):
@@ -123,12 +129,24 @@ def run(root,minute_loader=minute_month,hour_loader=fetch_month):
     series={i:aggregate(minute,"1m",i) if i!="1m" else minute for i in ("1m","3m","5m","15m","30m")}
     series.update({i:aggregate(hour,"1h",i) if i!="1h" else hour for i in ("1h","4h","1d")})
     # No selector or markout evaluation outside the fixed development month.
-    result=evaluate(series,ms(START),ms(END))
+    journal.dataset_streams(manifest,series)
+    key=journal.trial(dict(study="fixed_joint_selector_comparison"),p)
+    try:
+        result=evaluate(series,ms(START),ms(END))
+    except Exception as e:
+        journal.fail_trial(key,e)
+        raise
     report=dict(protocol=p,protocol_sha256=sha,archive_manifest=manifest,holdout_read=False,**result)
     root.mkdir(parents=True,exist_ok=True)
     import uuid
-    path=root/("selector-"+uuid.uuid4().hex+".json")
+    path=root/("selector-"+journal.run_id+".json")
     with path.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
+    if result["failures"] or not result["valid_points"]:
+        journal.fail_trial(key,ValueError("incomplete selector evaluation"))
+        journal.finish_failed(path,"IncompleteSelector")
+    else:
+        journal.complete(key,result)
+        journal.finish(path)
     print(json.dumps({k:v for k,v in report.items() if k!="archive_manifest"},allow_nan=False),flush=True)
     print("Report:",path,flush=True)
     return report

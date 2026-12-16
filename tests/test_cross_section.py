@@ -43,7 +43,7 @@ class CrossSectionTests(unittest.TestCase):
             r=dict(metrics=dict(buy_hold_return_pct=2),trades=[],equity=[])
             def load(symbol,*args):
                 if symbol=="ETHUSDT":raise ValueError("missing")
-                return [],200,[]
+                return [{"t":1,"c":100}],200,[]
             with patch("cross_section.load_symbol",side_effect=load),patch("cross_section.replay",return_value=r):
                 out=run(d)
             self.assertEqual(out["status"],"incomplete_basket")
@@ -52,6 +52,15 @@ class CrossSectionTests(unittest.TestCase):
             self.assertEqual(out["failures"][0]["symbol"],"ETHUSDT")
             self.assertIsNone(out["dependence"])
             self.assertIsNone(out["daily_return_correlations"])
+            from pathlib import Path
+            from bitcoin_radar.research.registry import verify
+            path=Path(d)
+            report=next(path.glob("cross-section-*.json"))
+            journal=path/"registry"/(out["run_id"]+".jsonl")
+            check=verify(journal,report)
+            self.assertEqual(check["status"],"failed")
+            self.assertEqual(check["trial_counts"],dict(started=0,completed=9,failed=1))
+            self.assertTrue(check["report_verified"])
     def test_loader_requests_only_fixed_development_months(self):
         calls=[]
         def loader(month,root,symbol):
