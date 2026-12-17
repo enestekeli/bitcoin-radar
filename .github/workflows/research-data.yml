@@ -27,6 +27,8 @@ on:
       - 'scripts/market_rotation_research.py'
       - 'scripts/market_signal_study.py'
       - 'scripts/market_walk_forward.py'
+      - 'scripts/market_execution_costs.py'
+      - 'tests/test_market_execution_costs.py'
       - 'tests/test_market_walk_forward.py'
       - 'tests/test_market_signal_study.py'
       - 'tests/test_market_rotation_research.py'
@@ -65,6 +67,8 @@ on:
       - 'scripts/market_rotation_research.py'
       - 'scripts/market_signal_study.py'
       - 'scripts/market_walk_forward.py'
+      - 'scripts/market_execution_costs.py'
+      - 'tests/test_market_execution_costs.py'
       - 'tests/test_market_walk_forward.py'
       - 'tests/test_market_signal_study.py'
       - 'tests/test_market_rotation_research.py'
@@ -102,6 +106,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_rotation_research.py -v
       - run: python -m unittest discover -s tests -p test_market_signal_study.py -v
       - run: python -m unittest discover -s tests -p test_market_walk_forward.py -v
+      - run: python -m unittest discover -s tests -p test_market_execution_costs.py -v
       - run: python -m unittest discover -s tests -p test_market_book_replay.py -v
       - run: python -m unittest discover -s tests -p test_market_book_features.py -v
       - run: python -m unittest discover -s tests -p test_market_trade_features.py -v

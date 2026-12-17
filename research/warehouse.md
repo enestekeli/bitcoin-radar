@@ -410,3 +410,26 @@ only, overlapping training sets, no independence or untouched holdout claim,
 fees, spread, slippage, latency and capital constraints not included.
 Spot short direction is hypothetical, not executable spot shorting.
 Exit 2 if no evaluated folds, 1 invalid input, 0 descriptive evidence.
+
+## P3.8a — displayed L1 taker cost scenarios
+
+    python scripts/market_execution_costs.py diagnostics/research-batch-001/segment-000000/binance diagnostics/cost-001.json
+
+Recheck combined and grid manifests against original top-1 replay; rehash
+feature and replay files and reconstruct quotes at the exact same grid
+boundaries, including displayed quantity. Fixed 0.001 BTC hypothetical
+size. Independent per-signal/horizon nonoverlapping entry lattice; spot
+long only (negative signals skipped), perpetual both directions. Baseline
+1s entry delay, spot/perp fees 10/5 bps per leg, 1bp adverse slippage per
+leg; stress 2s, fees 15/8, 3bp slippage. Fixed assumptions, not actual
+fees or measured latency. Exit horizon measured after delayed entry;
+use displayed ask for buy, bid for sell, and screen size on both legs.
+Require continuous fresh sampled quote coverage through entry and exit.
+Count canceled entries and censored exits separately; completed-only
+means are subject to censoring bias and not portfolio return. No actual
+fill/queue guarantee, depth impact beyond L1, leverage, margin, funding,
+capital costs, order placement or automatic strategy promotion.
+Fees on both adjusted notionals, exact rational cost decomposition in
+entry-mid bps, convert to float only for report. Separate gross mid,
+spread, slippage, fee and net. Capture-local development only; cost-aware
+walk-forward selection and portfolio/risk accounting remain separate.
