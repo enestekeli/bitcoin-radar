@@ -322,3 +322,24 @@ indicates completed join. Input feature artifacts are trusted local
 exports, not cryptographically authenticated. Exit 0 nonempty joint
 availability, 2 blocked/empty, 1 invalid. Multi-capture orchestration,
 absorption join, fixed grid targets and statistical evaluation remain open.
+
+## P3.6b — fixed grid and forward mid-return targets
+
+    python scripts/market_forward_grid.py RAW NORMALIZED NEW_FEATURE_ROOT
+
+Fresh single-capture Binance replay and joint features, sampled on fixed
+1s receipt-time boundaries, strictly before each boundary. Latest exact
+book/joint boundary must agree; applied-depth age <=500ms. Trade flow
+is as of that book event (not recomputed at grid time); reject if last
+trade is older than 15s at grid time. Keep warmup nulls. No interpolation.
+Separate grid/grid.jsonl features and grid/targets.jsonl labels for
+1/5/15/30/60s future mid-price returns, exact numerator/denominator.
+Require every intervening grid tick covered, same session and replay
+continuity generation (non-ready states or >2s applied-depth gap break
+continuity); this does not prove uninterrupted exchange liquidity.
+Missing tails or gaps are censored, never zero-filled. Both development
+gates must pass; no targets otherwise. Pin source and file hashes and
+publish manifest last. At most 3600 grid ticks per capture. No combining
+segment clocks, executable prices, latency assumptions or strategy fit.
+Multi-capture batch orchestration, absorption join, walk-forward
+evaluation and cost models remain open.
