@@ -302,3 +302,23 @@ Exit 0 all selected verified and nonempty, 2 empty or degraded, 1 invalid
 batch. No automatic job scheduling or data deletion. Tests exercise
 selection and isolation with mocked bundle verification; existing
 capture_bundle tests exercise actual raw and normalized fixture checks.
+
+## P3.6a — exact joint book/trade feature export
+
+    python scripts/market_joint_features.py RAW NORMALIZED NEW_FEATURE_ROOT
+
+For stopped Binance spot or USDT perpetual captures only. Run fresh
+top-1 replay, book features and trade features, then merge sparse book
+boundaries against the dense trade stream by exact raw sequence, session,
+receipt monotonic and wall timestamp. Both independent quality gates
+must pass; otherwise all joined features are null. No forward fill of
+trade windows, no crossing captures, no future returns or execution
+claims. Keep original fixed integer/rational features, separate window
+warmup nulls and readiness counters. A joint_available row need not have
+all windows warmed. Verify both feature streams' hashes, bounds and counts
+including the unused dense tail before publishing joint/manifest.json.
+Intermediate artifacts may remain after failure; only a final manifest
+indicates completed join. Input feature artifacts are trusted local
+exports, not cryptographically authenticated. Exit 0 nonempty joint
+availability, 2 blocked/empty, 1 invalid. Multi-capture orchestration,
+absorption join, fixed grid targets and statistical evaluation remain open.
