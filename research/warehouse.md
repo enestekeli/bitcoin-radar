@@ -363,3 +363,27 @@ Run manually when CPU/disk resources permit. Output manifest lists blocked
 sources and digest-pinned successful outputs. Retry blocked entries
 deliberately rather than assuming cursor means success. No clock merging,
 execution, model fit, or real-data performance evidence.
+
+## P3.7a — fixed descriptive signal study
+
+    python scripts/market_signal_study.py diagnostics/signal-study-001.json diagnostics/research-batch-001
+
+Eight fixed signed feature hypotheses, five horizons, spot and perpetual
+reported separately. Imbalance, microprice deviation, 1/5s OFI, 1/5/30s
+TFI and contrarian absorption proxy (zero for other valid windows, null
+for absent windows). No signal fitting or optimized thresholds. Each
+horizon samples fixed 1+k*h seconds within each capture; intervals do
+not overlap within a horizon, but observations are not independent.
+Record scheduled, missing features/targets, paired rows and active signed
+observations. Strict hits exclude ties from numerator but not denominator.
+Report signed future mid-return bps and matched always-long comparator;
+Pearson only with >=60 pairs and positive numerical variance. Exact
+feature ratios before float descriptive aggregation. Equal-capture means
+and positive-capture counts, no p-values or ranking; different captures
+can overlap in market time. Verify manifests and artifact hashes, reject
+duplicate raw hashes, no cross-capture clocks. Max 16 batches/128 entries.
+Trusted local derived artifacts, not authentication. Development only;
+no trading readiness, independent holdout, costs, executable returns,
+walk-forward fitting or regime qualification. Missing observations are
+not zero-filled. Blocked batch entries listed, invalid ready inputs fail
+the report. Report is create-only.
