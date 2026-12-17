@@ -387,3 +387,26 @@ no trading readiness, independent holdout, costs, executable returns,
 walk-forward fitting or regime qualification. Missing observations are
 not zero-filled. Blocked batch entries listed, invalid ready inputs fail
 the report. Report is create-only.
+
+## P3.7b — chronological development walk-forward
+
+    python scripts/market_walk_forward.py diagnostics/walk-forward-001.json diagnostics/research-batch-001 diagnostics/research-batch-002
+
+Single rotation root; require explicit contiguous segment inventory and both
+market entries, including blocked entries. Reject duplicate raw hashes and
+same-market local wall overlap/backsteps, rehash original raw files. No
+external clock calibration or exchange timestamp ordering claim. For each
+market, train on six preceding segments, leave one whole segment as embargo,
+test the next segment. Slide one segment at a time. Fixed eight signals and
+five horizons; require four active training captures and 60 active observations,
+select highest positive equal-capture signed gross mid bps, deterministic
+tie order; abstain otherwise. Thresholds chosen for development, not
+statistically calibrated. Freeze selection before using test metrics.
+Blocked captures retained, never substituted by older successful captures.
+Report all folds, active/no-active/blocked/abstention, equal-fold gross mid
+return and matched always-long baseline, not portfolio PnL. Raw files and
+derived artifact hashes checked; trusted local data. Retrospective development
+only, overlapping training sets, no independence or untouched holdout claim,
+fees, spread, slippage, latency and capital constraints not included.
+Spot short direction is hypothetical, not executable spot shorting.
+Exit 2 if no evaluated folds, 1 invalid input, 0 descriptive evidence.
