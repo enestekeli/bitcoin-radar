@@ -20,3 +20,13 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'start.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { throw 'Launcher syntax error' }
+
+      - name: Parse background collector management script
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/background_collector.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { $errors | Format-List; throw 'Collector syntax error' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/background_collector.ps1 -Action Status -DataRoot "$env:TEMP\radar-collector-ci-status"
+          if ($LASTEXITCODE -ne 0) { throw 'Status smoke failed' }
