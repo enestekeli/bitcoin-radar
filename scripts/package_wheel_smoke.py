@@ -78,9 +78,10 @@ from bitcoin_radar.research.perp_research import protocol as perp
 from bitcoin_radar.research.selector_research import protocol as selector
 from bitcoin_radar.research.liquidity_horizon import protocol as liquidity
 from bitcoin_radar.research.carry_research import protocol as carry
-assert len(NAMES)==9
+from bitcoin_radar.research.carry_monthly import protocol as carry_monthly
+assert len(NAMES)==10
 assert 'funding-basis-carry-development-v1.json' in NAMES
-for reader in (quant,stress_protocol,cross,perp,selector,liquidity,carry):
+for reader in (quant,stress_protocol,cross,perp,selector,liquidity,carry,carry_monthly):
     payload,digest=reader()
     assert isinstance(payload,dict) and len(digest)==64
 import bitcoin_radar

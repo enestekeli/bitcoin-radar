@@ -1,6 +1,11 @@
 name: Funding basis carry development
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'bitcoin_radar/research/carry_monthly.py'
+      - 'research/funding-basis-carry-monthly-development-v1.json'
+      - '.github/workflows/carry-development.yml'
 permissions:
   contents: read
 jobs:
@@ -12,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m bitcoin_radar.research.carry_research --data-root carry_research_data
+      - run: python -m bitcoin_radar.research.carry_monthly --both --data-root carry_research_data
       - name: Verify completed research journal
         run: |
           python - <<'PY'
@@ -20,11 +25,11 @@ jobs:
           from bitcoin_radar.research.registry import verify
           root=Path("carry_research_data")
           reports=list(root.glob("carry-*.json"))
-          assert len(reports)==1
-          report=reports[0]
-          journal=root/"registry"/(report.stem.removeprefix("carry-")+".jsonl")
-          result=verify(journal,report)
-          assert result["status"]=="completed",result
+          assert len(reports)==2, reports
+          for report in reports:
+              journal=root/"registry"/(report.stem.split("-")[-1]+".jsonl")
+              result=verify(journal,report)
+              assert result["status"]=="completed",result
           PY
       - uses: actions/upload-artifact@v4
         if: always()

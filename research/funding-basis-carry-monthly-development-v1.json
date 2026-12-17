@@ -1,0 +1,26 @@
+{
+  "protocol": "funding-basis-carry-monthly-development-v1",
+  "symbol": "BTCUSDT",
+  "start": "2024-11-01",
+  "end": "2024-12-01",
+  "entry_utc": "2024-11-01T01:00:00Z",
+  "exit_utc": "2024-11-30T23:00:00Z",
+  "position": "long spot / short USD-M perpetual, equal BTC quantity",
+  "fee_scenarios": [
+    {
+      "name": "matched_daily_costs",
+      "spot_fee_bps": 10,
+      "perp_fee_bps": 10,
+      "spot_slippage_bps": 5,
+      "perp_slippage_bps": 5
+    },
+    {
+      "name": "split_fee_sensitivity",
+      "spot_fee_bps": 10,
+      "perp_fee_bps": 5,
+      "spot_slippage_bps": 5,
+      "perp_slippage_bps": 5
+    }
+  ],
+  "scope": "development only; no selection or holdout; fee assumptions not verified account rates"
+}

@@ -265,3 +265,20 @@ loaders' decimal representations (loaders already parse floats). No
 directional strategy, borrowing/capital/margin/liquidation or executable
 carry claim. Journal binds protocol, inputs and report; manual historical
 workflow separates external data failures from deterministic tests.
+
+## P3.5c — monthly carry and daily turnover contrast
+
+    python -m bitcoin_radar.research.carry_monthly --both --data-root NEW_CARRY_DATA
+
+Freeze a separate monthly protocol before viewing results; retain daily v1
+as turnover-cost stress, not the primary carry benchmark. Same November
+2024 archive across both journals, one equal-BTC position Nov 1 01:00
+through Nov 30 23:00 UTC (718h, 89 settlements). Avoid entry/exit at
+funding boundaries. Four monthly legs versus 120 daily legs. Matched
+10bps fee and 5bps slippage per leg baseline; separate 10bps spot/5bps
+perp fee sensitivity, 5bps slippage each (assumed, not account quotes).
+Contrast total USDT per BTC, funding/no-funding, basis and turnover;
+no compounding or return on committed capital. Monthly single-regime
+development result is descriptive only. Historical workflow runs on
+monthly protocol changes, separate from deterministic CI. No promotion
+until multi-regime validation and capital/margin/risk/cost modeling.
