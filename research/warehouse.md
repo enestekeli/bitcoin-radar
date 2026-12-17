@@ -282,3 +282,23 @@ no compounding or return on committed capital. Monthly single-regime
 development result is descriptive only. Historical workflow runs on
 monthly protocol changes, separate from deterministic CI. No promotion
 until multi-regime validation and capital/margin/risk/cost modeling.
+
+## P2.3b — bounded rotation verification batches
+
+    python scripts/rotation_verify.py diagnostics/background-capture/rotation diagnostics/verified-batch-001 --limit 8
+
+Snapshot segment directory names; default excludes newest even if its
+report exists, because it may still be active. A later directory is
+evidence the normal single rotation writer advanced, not a lock against
+manual edits. Use --stopped only after confirming the worker and Rust
+child exited. Trusted local archive only. Read-only input, new external
+output, up to 32 segments per invocation; run existing independent
+capture_bundle checks for each report, enforcing the six-source rotation
+plan. Record invalid, degraded and missing reports separately. Never
+synthesize missing records or merge monotonic clocks. Batch manifest
+published last; --after NEXT_AFTER with a new output processes subsequent
+segments (cursor includes failed segments; retry failures deliberately).
+Exit 0 all selected verified and nonempty, 2 empty or degraded, 1 invalid
+batch. No automatic job scheduling or data deletion. Tests exercise
+selection and isolation with mocked bundle verification; existing
+capture_bundle tests exercise actual raw and normalized fixture checks.

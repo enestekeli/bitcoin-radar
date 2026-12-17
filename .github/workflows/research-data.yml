@@ -20,6 +20,8 @@ on:
       - 'scripts/binance_reconcile.py'
       - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
+      - 'scripts/rotation_verify.py'
+      - 'tests/test_rotation_verify.py'
       - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
       - 'scripts/rust_capture_audit.py'
@@ -45,6 +47,8 @@ on:
       - 'scripts/binance_reconcile.py'
       - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
+      - 'scripts/rotation_verify.py'
+      - 'tests/test_rotation_verify.py'
       - 'tests/test_capture_bundle.py'
       - 'scripts/verify_normalization.py'
       - 'scripts/rust_capture_audit.py'
@@ -70,6 +74,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_market_dataset.py -v
       - run: python -m unittest discover -s tests -p test_verify_normalization.py -v
       - run: python -m unittest discover -s tests -p test_capture_bundle.py -v
+      - run: python -m unittest discover -s tests -p test_rotation_verify.py -v
       - run: python -m unittest discover -s tests -p test_market_book_replay.py -v
       - run: python -m unittest discover -s tests -p test_market_book_features.py -v
       - run: python -m unittest discover -s tests -p test_market_trade_features.py -v
