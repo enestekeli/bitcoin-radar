@@ -343,3 +343,23 @@ publish manifest last. At most 3600 grid ticks per capture. No combining
 segment clocks, executable prices, latency assumptions or strategy fit.
 Multi-capture batch orchestration, absorption join, walk-forward
 evaluation and cost models remain open.
+
+## P3.6c — absorption integration and bounded rotation research
+
+    python scripts/market_rotation_research.py diagnostics/background-capture/rotation diagnostics/research-batch-001 --limit 1
+
+Explicit offline research command, no collector changes or scheduling.
+Verify closed segments first (exclude newest); conservative all-six-source
+verification gate, then Binance spot and perpetual only. Fresh replay,
+joint features, grid and absorption; require raw/normalized digest
+agreement and identical replay digest. Merge absorption at its exact
+five-second window end boundary only; do not forward-fill or attach
+blocked coverage flow. Verify separate targets but never put them in
+feature rows. Absorption remains a displayed-price resistance proxy.
+Sequential 1..4 segment batch; 16 GiB free-space admission before each
+source, not a quota or guarantee against concurrent writes. Intermediates
+are retained and may be large; no automatic deletion or compression.
+Run manually when CPU/disk resources permit. Output manifest lists blocked
+sources and digest-pinned successful outputs. Retry blocked entries
+deliberately rather than assuming cursor means success. No clock merging,
+execution, model fit, or real-data performance evidence.
