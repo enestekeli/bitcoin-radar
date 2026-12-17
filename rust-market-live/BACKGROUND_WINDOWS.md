@@ -43,3 +43,37 @@ Status distinguishes process completion from reported stream health;
 not exchange completeness. Windows CI checks syntax and status and
 Python tests cover accounting and plan validation; real scheduled task
 registration/reboot/window behavior must be verified on the user's PC.
+
+## Opt-in lossless compaction (P0 storage)
+
+Only enable after pulling and passing tests. Pause the task and confirm
+worker and Rust child have exited before Resume reloads the updated worker.
+Create an empty compact.enabled marker in the data root (not rotation):
+
+    New-Item diagnostics/background-capture/compact.enabled -ItemType File -Force
+
+Worker attempts up to two older closed segments per epoch, before new
+capture starts, excluding newest and interrupted/incomplete segments.
+No change to immutable plan or existing Rust executable. This adds an
+unmeasured inter-epoch gap; measure ratio and gap on real data. ZIP
+Deflate level 3 uses Python stdlib; Zstandard is a future optimization,
+not an assumed compression ratio. Original raw AND normalized bytes
+preserved: full member SHA-256 roundtrip and archive digest verified,
+manifest published before reclaim; each original rechecked before unlink.
+Crash mid-reclaim can resume; corrupt archive or changed original blocks
+reclaim. Reports, metadata and segment numbers stay in place. No automatic
+expiry or deletion of unique observations. Disable by removing marker.
+Do not run compaction independently alongside the worker or edit archive
+files. Compaction status is reported in collecting status; errors do not
+hide disk admission. Backup remains necessary; no crash-atomic directory
+fsync or hardware failure guarantee.
+
+Restore to NEW external directory for independent audit and reconciliation:
+
+    py -3.12 scripts/archive_compact.py diagnostics/background-capture/rotation/segment-000000 diagnostics/restored-000000
+
+Verify restored bytes before research; existing rotation research and
+walk-forward commands still require uncompressed raw paths and do not
+yet transparently consume compacted segments. Never restore inside the
+rotation tree. Restored copies need additional disk space. No raw
+deletion outside verified lossless compaction.

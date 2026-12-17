@@ -43,6 +43,9 @@ def verify_rotation(rotation, output, *, after=-1, limit=8, stopped=False):
         if not (segment / "report.json").is_file():
             item["state"] = "missing_report"
             continue
+        if (segment / "compaction.json").is_file():
+            item["error"] = "compacted segment; restore externally before audit"
+            continue
         try:
             run, _, rh, ph = load_bundle(segment)
             require(run["modes"] == plan["modes"]

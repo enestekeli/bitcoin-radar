@@ -21,6 +21,8 @@ on:
       - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
       - 'scripts/rotation_verify.py'
+      - 'scripts/archive_compact.py'
+      - 'tests/test_archive_compact.py'
       - 'scripts/market_joint_features.py'
       - 'scripts/market_forward_grid.py'
       - 'scripts/market_absorption_join.py'
@@ -61,6 +63,8 @@ on:
       - 'tests/test_market_book_replay.py'
       - 'scripts/capture_bundle.py'
       - 'scripts/rotation_verify.py'
+      - 'scripts/archive_compact.py'
+      - 'tests/test_archive_compact.py'
       - 'scripts/market_joint_features.py'
       - 'scripts/market_forward_grid.py'
       - 'scripts/market_absorption_join.py'
@@ -101,6 +105,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_verify_normalization.py -v
       - run: python -m unittest discover -s tests -p test_capture_bundle.py -v
       - run: python -m unittest discover -s tests -p test_rotation_verify.py -v
+      - run: python -m unittest discover -s tests -p test_archive_compact.py -v
       - run: python -m unittest discover -s tests -p test_market_joint_features.py -v
       - run: python -m unittest discover -s tests -p test_market_forward_grid.py -v
       - run: python -m unittest discover -s tests -p test_market_rotation_research.py -v

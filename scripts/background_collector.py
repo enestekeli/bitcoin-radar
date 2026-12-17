@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
+from archive_compact import compact_backlog
 
 GIB = 1024**3
 SOURCES = "binance,binance-futures,bybit,bybit-futures,okx,okx-futures"
@@ -155,11 +156,17 @@ def worker(root):
     failures = 0
     while not (root / "pause").exists():
         try:
+            maintenance = None
+            if (root / "compact.enabled").is_file():
+                atomic_status(root, "compacting")
+                maintenance = compact_backlog(capture)
+                if (root / "pause").exists():
+                    break
             used = usage(capture)
             free = shutil.disk_usage(root).free
             fields = dict(used_bytes=used, free_bytes=free, budget_gib=c["budget_gib"],
                           segment_seconds=c["segment_seconds"], sources=MODES,
-                          previous=latest_report(capture))
+                          previous=latest_report(capture), compression=maintenance)
             reason = admission(used, free, c["budget_gib"])
             if reason:
                 atomic_status(root, "paused_disk", reason=reason, **fields)
