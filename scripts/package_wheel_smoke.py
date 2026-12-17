@@ -77,8 +77,10 @@ from bitcoin_radar.research.cross_section import protocol as cross
 from bitcoin_radar.research.perp_research import protocol as perp
 from bitcoin_radar.research.selector_research import protocol as selector
 from bitcoin_radar.research.liquidity_horizon import protocol as liquidity
-assert len(NAMES)==8
-for reader in (quant,stress_protocol,cross,perp,selector,liquidity):
+from bitcoin_radar.research.carry_research import protocol as carry
+assert len(NAMES)==9
+assert 'funding-basis-carry-development-v1.json' in NAMES
+for reader in (quant,stress_protocol,cross,perp,selector,liquidity,carry):
     payload,digest=reader()
     assert isinstance(payload,dict) and len(digest)==64
 import bitcoin_radar

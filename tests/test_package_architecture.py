@@ -236,6 +236,12 @@ class ArchitectureTests(unittest.TestCase):
                 m=importlib.import_module(module)
                 reader=m.stress_protocol if module=="quant_stress" else m.protocol
                 self.assertEqual(reader()[1],hashlib.sha256(raw).hexdigest())
+            from bitcoin_radar.research.carry_research import protocol as carry
+            name="funding-basis-carry-development-v1.json"
+            raw=(ROOT/"research"/name).read_bytes()
+            self.assertEqual(raw,(ROOT/"bitcoin_radar"/"research"/"protocols"/name).read_bytes())
+            self.assertEqual(raw,read_protocol(d,name))
+            self.assertEqual(carry()[1],hashlib.sha256(raw).hexdigest())
             self.assertEqual(data_root(ROOT,"quant_data"),ROOT/"quant_data")
             with self.assertRaises(SystemExit):
                 data_root(d,"quant_data")
